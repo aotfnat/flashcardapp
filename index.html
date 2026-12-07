@@ -1,5 +1,24 @@
 <!-- index.html Flashcard app-->
-<!-- Version 1.21, SOC: Card pictures overhaul.
+<!-- Version 1.22, SOC: Edit Card popup.
+     Tapping a card in Add/Edit > Edit Cards no longer expands the edit
+     fields inline inside the menu (where they appeared below a possibly
+     long card list and had to be scrolled to). It now opens an "Edit
+     Card" popup (#editCardModal, reusing the existing .modal-overlay /
+     .modal-box styles) showing the card number, deck name, Question and
+     Answer fields, and — for both the question picture (card.img) and the
+     answer picture (cardAnswerImg(), so legacy single-picture cards show
+     their picture on both sides) — a preview of the current picture (or
+     "No picture") plus a file input to replace it, with a live preview of
+     a newly chosen picture. Save / Cancel / Delete keep their existing
+     behavior and colors; all three close the popup. The popup box scrolls
+     on its own (max-height based on the visible viewport) so it stays
+     usable with the phone keyboard up, and Escape closes it on keyboard
+     devices. openEditCardModal()/closeEditCardModal() are the new entry
+     points; renderCardList() now just calls openEditCardModal(index),
+     cancelEdit() delegates to closeEditCardModal(), and closing the popup
+     clears both file inputs so a picked file never carries to the next card.
+     ----------------------------------------------------------------
+     Version 1.21, SOC: Card pictures overhaul.
      (1) SEPARATE QUESTION/ANSWER PICTURES: card.img is now the question
      picture and a new card.aImg is the answer picture. Add Card and the
      card editor each get a second file field ("Answer picture"). Cards
@@ -1116,6 +1135,44 @@ input, textarea, select {
   margin: 4px 0 16px;
 }
 
+/* Edit Card popup (v1.22): taller than the other modals, so the box
+   scrolls on its own and is capped to the visible viewport (dvh shrinks
+   with the on-screen keyboard on mobile browsers that support it). */
+.edit-card-box {
+  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.edit-card-box textarea {
+  box-sizing: border-box;
+  resize: vertical;
+  font-size: 16px;               /* 16px+ stops iOS zooming on focus */
+}
+
+.edit-card-label {
+  display: block;
+  margin: 10px 0 2px;
+  font-size: 14px;
+  font-weight: bold;
+  color: var(--muted-text);
+}
+
+.edit-card-img-preview {
+  margin: 4px 0;
+  font-size: 14px;
+  color: var(--muted-text);
+}
+
+.edit-card-img-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 180px;
+  border-radius: 8px;
+  object-fit: contain;
+}
+
 .modal-buttons {
   display: flex;
   gap: 10px;
@@ -1340,21 +1397,8 @@ body.dragging-active {
 
           <div class="collapsible-content" id="editSection">
             <p class="deck-context-label">Editing: <strong id="editCardsDeckName">–</strong></p>
+            <p class="deck-context-label">Tap a card to edit it.</p>
             <div id="cardList"></div>
-            <div id="editor" style="display:none;">
-              <textarea id="editQ" placeholder="Question"></textarea>
-              <textarea id="editA" placeholder="Answer"></textarea>
-              <label class="img-field-label" for="editImg">Replace question picture</label>
-              <input type="file" id="editImg" accept="image/*">
-              <label class="img-field-label" for="editAImg">Replace answer picture</label>
-              <input type="file" id="editAImg" accept="image/*">
-
-              <div class="editor-buttons">
-                <button onclick="saveEdit()">Save</button>
-                <button onclick="cancelEdit()">Cancel</button>
-                <button onclick="deleteCard()">Delete</button>
-              </div>
-            </div>
           </div>
         </div>
       </div>
@@ -1444,6 +1488,35 @@ body.dragging-active {
     <div class="modal-buttons">
       <button style="background:#555; color:white;" onclick="closeDeleteDeckConfirmModal()">Cancel</button>
       <button style="background:#c62828; color:white;" onclick="confirmDeleteDeck()">Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- Edit Cards — tapping a card in the menu's Edit Cards list opens this
+     popup with the card's info and edit fields (v1.22). -->
+<div class="modal-overlay" id="editCardModal" role="dialog" aria-modal="true" aria-labelledby="editCardTitle">
+  <div class="modal-box edit-card-box">
+    <h3 id="editCardTitle">Edit Card</h3>
+    <p class="deck-context-label">Deck: <strong id="editCardModalDeck">–</strong></p>
+
+    <label class="edit-card-label" for="editQ">Question</label>
+    <textarea id="editQ" placeholder="Question" rows="3"></textarea>
+
+    <label class="edit-card-label" for="editA">Answer</label>
+    <textarea id="editA" placeholder="Answer" rows="3"></textarea>
+
+    <label class="edit-card-label" for="editImg">Question picture</label>
+    <div class="edit-card-img-preview" id="editImgPreview"></div>
+    <input type="file" id="editImg" accept="image/*" onchange="previewEditImage('q')">
+
+    <label class="edit-card-label" for="editAImg">Answer picture</label>
+    <div class="edit-card-img-preview" id="editAImgPreview"></div>
+    <input type="file" id="editAImg" accept="image/*" onchange="previewEditImage('a')">
+
+    <div class="editor-buttons">
+      <button onclick="saveEdit()">Save</button>
+      <button onclick="cancelEdit()">Cancel</button>
+      <button onclick="deleteCard()">Delete</button>
     </div>
   </div>
 </div>
@@ -1605,7 +1678,7 @@ let lastDragOverEl = null;
 
 // Single source of truth for the version shown in the menu. Keep this in
 // step with the CACHE name in service-worker.js when releasing an update.
-const APP_VERSION = "1.21";
+const APP_VERSION = "1.22";
 let reloadingForUpdate = false; // guards against reloading more than once
 
 // Cache frequently-used DOM lookups once instead of re-querying on every call.
@@ -2896,14 +2969,7 @@ function renderCardList() {
 
     item.textContent = `${index + 1}. ${preview || "(empty question)"}`;
 
-    item.onclick = () => {
-      editingIndex = index;
-      document.getElementById("editQ").value = card.q;
-      document.getElementById("editA").value = card.a;
-      // Image can't be pre-filled easily — we only allow replacing
-      document.getElementById("editor").style.display = "block";
-      document.getElementById("editor").scrollIntoView({ behavior: "smooth" });
-    };
+    item.onclick = () => openEditCardModal(index);
 
     cardListEl.appendChild(item);
   });
@@ -4655,6 +4721,81 @@ function addCard() {
   });
 }
 
+// ---------------------------------------------------------------------
+// Edit Card popup (v1.22) — replaces the old inline editor that used to
+// expand inside the Edit Cards menu section.
+// ---------------------------------------------------------------------
+
+// Ids of each picture's file input + preview box in the popup.
+const EDIT_IMG_FIELDS = {
+  q: { input: "editImg",  preview: "editImgPreview" },
+  a: { input: "editAImg", preview: "editAImgPreview" }
+};
+
+function renderEditImagePreview(side, src) {
+  const box = document.getElementById(EDIT_IMG_FIELDS[side].preview);
+  box.innerHTML = "";
+  if (src) {
+    const img = document.createElement("img");
+    img.src = src;
+    img.alt = "Card picture";
+    box.appendChild(img);
+  } else {
+    box.textContent = "No picture";
+  }
+}
+
+function openEditCardModal(index) {
+  if (!currentDeck || isFocusedDeck(currentDeck)) return;
+  const card = data.decks[currentDeck].cards[index];
+  if (!card) return;
+
+  editingIndex = index;
+  document.getElementById("editCardTitle").textContent = "Edit Card " + (index + 1);
+  document.getElementById("editCardModalDeck").textContent = currentDeck;
+  document.getElementById("editQ").value = card.q;
+  document.getElementById("editA").value = card.a;
+  document.getElementById("editImg").value = "";   // only used to replace
+  document.getElementById("editAImg").value = "";
+  renderEditImagePreview("q", card.img);
+  renderEditImagePreview("a", cardAnswerImg(card));
+
+  const modal = document.getElementById("editCardModal");
+  modal.classList.add("open");
+  modal.querySelector(".modal-box").scrollTop = 0;
+}
+
+function closeEditCardModal() {
+  document.getElementById("editCardModal").classList.remove("open");
+  editingIndex = null;
+  document.getElementById("editQ").value = "";
+  document.getElementById("editA").value = "";
+  document.getElementById("editImg").value = "";   // resets file inputs so a
+  document.getElementById("editAImg").value = "";  // picked file can't carry over
+  renderEditImagePreview("q", null);
+  renderEditImagePreview("a", null);
+}
+
+// Shows the newly chosen picture before it's saved; falls back to the
+// card's current picture if the selection is cleared.
+function previewEditImage(side) {
+  const file = document.getElementById(EDIT_IMG_FIELDS[side].input).files[0];
+  if (!file) {
+    const card = (currentDeck && editingIndex !== null) ? data.decks[currentDeck].cards[editingIndex] : null;
+    renderEditImagePreview(side, card ? (side === "q" ? card.img : cardAnswerImg(card)) : null);
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = e => renderEditImagePreview(side, e.target.result);
+  reader.readAsDataURL(file);
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && document.getElementById("editCardModal").classList.contains("open")) {
+    closeEditCardModal();
+  }
+});
+
 function saveEdit() {
   if (!currentDeck || editingIndex === null) return;
   if (isFocusedDeck(currentDeck)) return; // defensive — UI already disables this path
@@ -4678,10 +4819,7 @@ function saveEdit() {
   function finishSave() {
     save();
     renderCardList();                // refresh list
-    document.getElementById("editor").style.display = "none";
-    document.getElementById("editImg").value = "";   // don't carry a picked
-    document.getElementById("editAImg").value = "";  // file to the next card
-    editingIndex = null;             // clear editing state
+    closeEditCardModal();            // also clears editing state
     alert("Card updated.");
   }
 
@@ -4721,8 +4859,7 @@ function deleteCard() {
 
   save();
   renderCardList();
-  document.getElementById("editor").style.display = "none";
-  editingIndex = null;
+  closeEditCardModal();
 
   // Restart session to avoid stale index issues
   startSession(false);
@@ -4731,17 +4868,8 @@ function deleteCard() {
 }
 
 function cancelEdit() {
-  // Hide the editor
-  document.getElementById("editor").style.display = "none";
-
-  // Clear the editing state
-  editingIndex = null;
-
-  // Optional: clear the form fields (good UX, prevents confusion)
-  document.getElementById("editQ").value = "";
-  document.getElementById("editA").value = "";
-  document.getElementById("editImg").value = "";  // resets file input
-  document.getElementById("editAImg").value = "";
+  // Closes the popup and clears its fields + editing state.
+  closeEditCardModal();
 }
 
 function clearAddCardFields() {
