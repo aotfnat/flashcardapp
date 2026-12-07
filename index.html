@@ -1,19 +1,47 @@
 <!-- index.html Flashcard app-->
-<!-- Version 1.21, SOC: Edit Card popup.
+<!-- Version 1.22, SOC: Edit Card popup.
      Tapping a card in Add/Edit > Edit Cards no longer expands the edit
      fields inline inside the menu (where they appeared below a possibly
      long card list and had to be scrolled to). It now opens an "Edit
      Card" popup (#editCardModal, reusing the existing .modal-overlay /
      .modal-box styles) showing the card number, deck name, Question and
-     Answer fields, a preview of the card's current picture (or "No
-     picture"), and a file input to replace it, with a live preview of the
-     newly chosen picture. Save / Cancel / Delete keep their existing
+     Answer fields, and — for both the question picture (card.img) and the
+     answer picture (cardAnswerImg(), so legacy single-picture cards show
+     their picture on both sides) — a preview of the current picture (or
+     "No picture") plus a file input to replace it, with a live preview of
+     a newly chosen picture. Save / Cancel / Delete keep their existing
      behavior and colors; all three close the popup. The popup box scrolls
      on its own (max-height based on the visible viewport) so it stays
      usable with the phone keyboard up, and Escape closes it on keyboard
      devices. openEditCardModal()/closeEditCardModal() are the new entry
-     points; renderCardList() now just calls openEditCardModal(index), and
-     cancelEdit() delegates to closeEditCardModal().
+     points; renderCardList() now just calls openEditCardModal(index),
+     cancelEdit() delegates to closeEditCardModal(), and closing the popup
+     clears both file inputs so a picked file never carries to the next card.
+     ----------------------------------------------------------------
+     Version 1.21, SOC: Card pictures overhaul.
+     (1) SEPARATE QUESTION/ANSWER PICTURES: card.img is now the question
+     picture and a new card.aImg is the answer picture. Add Card and the
+     card editor each get a second file field ("Answer picture"). Cards
+     saved before this version have no aImg key and keep showing their one
+     picture on both sides (cardAnswerImg() falls back to img); editing
+     such a card first copies that picture into aImg, so replacing one
+     side never drops it from the other. readImageFile() reads both
+     pictures before anything is changed, so a failed read still leaves
+     the card untouched. The editor's file inputs are now also cleared
+     after a save so a picked file can't carry over to the next card.
+     (2) TEXT ALWAYS ABOVE THE PICTURE: #card is now a flex column (it was
+     a row, which put text and picture side-by-side), and every card face
+     renders through cardFaceHtml() as text then picture. The answer
+     picture is now also shown in Text/Draw input modes (capped at 30vh in
+     Draw mode so the drawing stays visible); pictures elsewhere are capped
+     at 45vh so the whole card fits on screen.
+     (3) ZOOM + PAN IN PLACE: pictures sit in a clipping .card-img-wrap.
+     Pinch to zoom (up to 5x) around the fingers, one-finger drag to pan
+     once zoomed, double-tap to zoom to 2.5x or back to 1x; on desktop,
+     trackpad pinch (ctrl+wheel), drag and double-click. Uses Touch Events
+     delegated on #card (like the draw canvas, for iPadOS reliability) and
+     only acts on touches that start on a picture, so the draw canvas is
+     unaffected; unzoomed one-finger swipes still scroll the page.
      ----------------------------------------------------------------
      Version 1.20, SOC: Deck Complete layout bugfix.
      The "Deck Complete!" heading and the stats summary block were being
@@ -508,10 +536,13 @@ button {
   text-align: center;           /* centers inline content (including the inner block) */
   line-height: 1.45;
   
-  /* Let the inner content take only the width it needs */
+  /* Let the inner content take only the width it needs. Column direction
+     so a card's text always stacks ABOVE its picture (a row layout put
+     them side-by-side). */
   display: flex;
-  justify-content: center;      /* horizontal centering */
-  align-items: center;          /* vertical centering — optional but nice */
+  flex-direction: column;
+  justify-content: center;      /* vertical centering */
+  align-items: center;          /* horizontal centering */
 }
 
 #card > div.inner {             /* ← we'll wrap the text in a div */
@@ -549,6 +580,47 @@ img {
   max-width:100%;
   margin-top:10px;
   border-radius:8px;
+}
+
+/* Card pictures: the wrap clips the zoomed image so pinch-zoom/pan happens
+   in place on the card. touch-action keeps one-finger page scrolling but
+   hands pinches to our own handlers; once zoomed, every touch on the
+   picture pans it instead of scrolling the page. */
+.card-img-wrap {
+  position: relative;
+  overflow: hidden;
+  border-radius: 8px;
+  margin: 10px auto 0;
+  max-width: 100%;
+  width: fit-content;
+  touch-action: pan-x pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.card-img-wrap.zoomed {
+  touch-action: none;
+  cursor: grab;
+}
+.card-img-wrap img.card-img {
+  display: block;
+  margin: 0;
+  max-width: 100%;
+  max-height: 45vh;
+  border-radius: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+  -webkit-user-drag: none;
+}
+/* Leave room for the drawing canvas below the card in Draw mode. */
+body.drawing-mode .card-img-wrap img.card-img {
+  max-height: 30vh;
+}
+.img-field-label {
+  display: block;
+  font-size: 14px;
+  margin: 8px 0 2px;
+  opacity: 0.8;
 }
 
 .top-icon-btn {
@@ -1063,7 +1135,7 @@ input, textarea, select {
   margin: 4px 0 16px;
 }
 
-/* Edit Card popup (v1.21): taller than the other modals, so the box
+/* Edit Card popup (v1.22): taller than the other modals, so the box
    scrolls on its own and is capped to the visible viewport (dvh shrinks
    with the on-screen keyboard on mobile browsers that support it). */
 .edit-card-box {
@@ -1314,7 +1386,10 @@ body.dragging-active {
         <p class="deck-context-label">Adding to: <strong id="addCardDeckName">–</strong></p>
         <textarea id="newQ" placeholder="Question"></textarea>
         <textarea id="newA" placeholder="Answer"></textarea>
+        <label class="img-field-label" for="newImg">Question picture (optional)</label>
         <input type="file" id="newImg" accept="image/*">
+        <label class="img-field-label" for="newAImg">Answer picture (optional)</label>
+        <input type="file" id="newAImg" accept="image/*">
         <button onclick="addCard()">Add Card</button>
 
         <div class="collapsible-section">
@@ -1418,7 +1493,7 @@ body.dragging-active {
 </div>
 
 <!-- Edit Cards — tapping a card in the menu's Edit Cards list opens this
-     popup with the card's info and edit fields (v1.21). -->
+     popup with the card's info and edit fields (v1.22). -->
 <div class="modal-overlay" id="editCardModal" role="dialog" aria-modal="true" aria-labelledby="editCardTitle">
   <div class="modal-box edit-card-box">
     <h3 id="editCardTitle">Edit Card</h3>
@@ -1430,9 +1505,13 @@ body.dragging-active {
     <label class="edit-card-label" for="editA">Answer</label>
     <textarea id="editA" placeholder="Answer" rows="3"></textarea>
 
-    <label class="edit-card-label" for="editImg">Picture</label>
+    <label class="edit-card-label" for="editImg">Question picture</label>
     <div class="edit-card-img-preview" id="editImgPreview"></div>
-    <input type="file" id="editImg" accept="image/*" onchange="previewEditImage()">
+    <input type="file" id="editImg" accept="image/*" onchange="previewEditImage('q')">
+
+    <label class="edit-card-label" for="editAImg">Answer picture</label>
+    <div class="edit-card-img-preview" id="editAImgPreview"></div>
+    <input type="file" id="editAImg" accept="image/*" onchange="previewEditImage('a')">
 
     <div class="editor-buttons">
       <button onclick="saveEdit()">Save</button>
@@ -1599,7 +1678,7 @@ let lastDragOverEl = null;
 
 // Single source of truth for the version shown in the menu. Keep this in
 // step with the CACHE name in service-worker.js when releasing an update.
-const APP_VERSION = "1.21";
+const APP_VERSION = "1.22";
 let reloadingForUpdate = false; // guards against reloading more than once
 
 // Cache frequently-used DOM lookups once instead of re-querying on every call.
@@ -2452,6 +2531,36 @@ function nl2br(str) {
     .replace(/\n/g, '<br>');
 }
 
+// ---------------------------------------------------------------------
+// Card pictures. card.img is the QUESTION picture; card.aImg is the
+// ANSWER picture. Cards made before separate pictures existed have no
+// aImg key at all, and keep showing their single picture on both sides
+// (an explicit aImg of null means "no answer picture").
+function cardQuestionImg(card) {
+  return card.img || null;
+}
+function cardAnswerImg(card) {
+  return card.aImg !== undefined ? (card.aImg || null) : (card.img || null);
+}
+function cardImgHtml(src) {
+  if (!src) return "";
+  const safe = String(src).replace(/"/g, "&quot;");
+  return '<div class="card-img-wrap"><img class="card-img" src="' + safe + '" alt="" draggable="false"></div>';
+}
+// One face of a card: text always above its picture.
+function cardFaceHtml(text, imgSrc) {
+  return '<div class="inner">' + nl2br(text) + '</div>' + cardImgHtml(imgSrc);
+}
+function readImageFile(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) { resolve(null); return; }
+    const reader = new FileReader();
+    reader.onload = e => resolve(e.target.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
 function shuffle(arr) {
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -2856,7 +2965,7 @@ function renderCardList() {
     // Show a 1-based card number, then first 40 chars of question + image indicator
     let preview = card.q.substring(0, 40);
     if (card.q.length > 40) preview += "...";
-    if (card.img) preview += " [img]";
+    if (card.img || card.aImg) preview += " [img]";
 
     item.textContent = `${index + 1}. ${preview || "(empty question)"}`;
 
@@ -3762,10 +3871,11 @@ function showQuestion() {
     const html =
       '<div class="inner">' +
         '<div class="qa-question">' + nl2br(card.q) + '</div>' +
-        (card.img ? '<img src="' + card.img + '">' : "") +
+        cardImgHtml(cardQuestionImg(card)) +
         '<hr class="qa-divider">' +
         '<div class="qa-answer-label">Answer</div>' +
         '<div class="qa-answer">' + nl2br(card.a) + '</div>' +
+        cardImgHtml(cardAnswerImg(card)) +
       '</div>';
     cardEl.innerHTML = html;
 
@@ -3791,10 +3901,7 @@ function showQuestion() {
   // though some callers also redundantly set this themselves right after.
   showingAnswer = false;
 
-  let questionHtml = nl2br(card.q);
-  cardEl.innerHTML =
-    '<div class="inner">' + questionHtml + '</div>' +
-    (card.img ? '<br><img src="' + card.img + '">' : "");
+  cardEl.innerHTML = cardFaceHtml(card.q, cardQuestionImg(card));
 
   // Show the matching input widget for the current User Input Mode. Each
   // new question always starts with a blank slate — the text box already
@@ -3836,7 +3943,7 @@ function showAnswer() {
     // The learner's free-text/drawn answer isn't auto-graded — just show
     // the correct answer above it (and leave their input/drawing visible
     // below) for self-comparison.
-    cardEl.innerHTML = nl2br(card.a);
+    cardEl.innerHTML = cardFaceHtml(card.a, cardAnswerImg(card));
 
     showBtn.style.display = "none";
     correctBtn.style.display = "block";
@@ -3848,10 +3955,7 @@ function showAnswer() {
   }
 
   // Normal mode (no user input)
-  let answerHtml = nl2br(card.a);
-  cardEl.innerHTML =
-    '<div class="inner">' + answerHtml + '</div>' +
-    (card.img ? '<br><img src="' + card.img + '">' : "");
+  cardEl.innerHTML = cardFaceHtml(card.a, cardAnswerImg(card));
 
   showBtn.style.display = "none";
   correctBtn.style.display = "block";
@@ -4080,10 +4184,11 @@ function showMultiQuestion() {
     cardEl.innerHTML =
       '<div class="inner">' +
         '<div class="qa-question">' + nl2br(card.q) + '</div>' +
-        (card.img ? '<img src="' + card.img + '">' : "") +
+        cardImgHtml(cardQuestionImg(card)) +
         '<hr class="qa-divider">' +
         '<div class="qa-answer-label">Answer</div>' +
         '<div class="qa-answer">' + nl2br(card.a) + '</div>' +
+        cardImgHtml(cardAnswerImg(card)) +
       '</div>';
 
     userAnswerArea.style.display = "none";
@@ -4104,9 +4209,7 @@ function showMultiQuestion() {
 
   multiShowingAnswer = false;
 
-  cardEl.innerHTML =
-    '<div class="inner">' + nl2br(card.q) + '</div>' +
-    (card.img ? '<br><img src="' + card.img + '">' : "");
+  cardEl.innerHTML = cardFaceHtml(card.q, cardQuestionImg(card));
 
   if (userInputMode === "text") {
     userAnswerArea.style.display = "block";
@@ -4140,13 +4243,7 @@ function showMultiAnswer() {
   }
   const card = resolved.card;
 
-  if (userInputMode === "text" || userInputMode === "draw") {
-    cardEl.innerHTML = nl2br(card.a);
-  } else {
-    cardEl.innerHTML =
-      '<div class="inner">' + nl2br(card.a) + '</div>' +
-      (card.img ? '<br><img src="' + card.img + '">' : "");
-  }
+  cardEl.innerHTML = cardFaceHtml(card.a, cardAnswerImg(card));
 
   showBtn.style.display = "none";
   correctBtn.style.display = "block";
@@ -4597,13 +4694,14 @@ function addCard() {
   const q = document.getElementById("newQ").value.trim();
   const a = document.getElementById("newA").value.trim();
   const imgFile = document.getElementById("newImg").files[0];
+  const aImgFile = document.getElementById("newAImg").files[0];
 
   if (!q || !a) {
     alert("Both Question and Answer are required.");
     return;
   }
 
-  const card = { id: genCardId(), q, a, img: null };
+  const card = { id: genCardId(), q, a, img: null, aImg: null };
   const deck = data.decks[currentDeck];
 
   const finish = () => {
@@ -4614,28 +4712,28 @@ function addCard() {
     clearAddCardFields(); // ← clear the fields
   };
 
-  if (imgFile) {
-    const reader = new FileReader();
-    reader.onload = e => {
-      card.img = e.target.result;
-      finish();
-    };
-    reader.onerror = () => {
-      alert("Couldn't read the selected image — the card was not saved. Please try again.");
-    };
-    reader.readAsDataURL(imgFile);
-  } else {
+  Promise.all([readImageFile(imgFile), readImageFile(aImgFile)]).then(([qSrc, aSrc]) => {
+    card.img = qSrc;
+    card.aImg = aSrc;
     finish();
-  }
+  }).catch(() => {
+    alert("Couldn't read the selected image — the card was not saved. Please try again.");
+  });
 }
 
 // ---------------------------------------------------------------------
-// Edit Card popup (v1.21) — replaces the old inline editor that used to
+// Edit Card popup (v1.22) — replaces the old inline editor that used to
 // expand inside the Edit Cards menu section.
 // ---------------------------------------------------------------------
 
-function renderEditImagePreview(src) {
-  const box = document.getElementById("editImgPreview");
+// Ids of each picture's file input + preview box in the popup.
+const EDIT_IMG_FIELDS = {
+  q: { input: "editImg",  preview: "editImgPreview" },
+  a: { input: "editAImg", preview: "editAImgPreview" }
+};
+
+function renderEditImagePreview(side, src) {
+  const box = document.getElementById(EDIT_IMG_FIELDS[side].preview);
   box.innerHTML = "";
   if (src) {
     const img = document.createElement("img");
@@ -4657,8 +4755,10 @@ function openEditCardModal(index) {
   document.getElementById("editCardModalDeck").textContent = currentDeck;
   document.getElementById("editQ").value = card.q;
   document.getElementById("editA").value = card.a;
-  document.getElementById("editImg").value = "";  // only used to replace
-  renderEditImagePreview(card.img);
+  document.getElementById("editImg").value = "";   // only used to replace
+  document.getElementById("editAImg").value = "";
+  renderEditImagePreview("q", card.img);
+  renderEditImagePreview("a", cardAnswerImg(card));
 
   const modal = document.getElementById("editCardModal");
   modal.classList.add("open");
@@ -4670,21 +4770,23 @@ function closeEditCardModal() {
   editingIndex = null;
   document.getElementById("editQ").value = "";
   document.getElementById("editA").value = "";
-  document.getElementById("editImg").value = "";  // resets file input
-  renderEditImagePreview(null);
+  document.getElementById("editImg").value = "";   // resets file inputs so a
+  document.getElementById("editAImg").value = "";  // picked file can't carry over
+  renderEditImagePreview("q", null);
+  renderEditImagePreview("a", null);
 }
 
 // Shows the newly chosen picture before it's saved; falls back to the
 // card's current picture if the selection is cleared.
-function previewEditImage() {
-  const file = document.getElementById("editImg").files[0];
+function previewEditImage(side) {
+  const file = document.getElementById(EDIT_IMG_FIELDS[side].input).files[0];
   if (!file) {
     const card = (currentDeck && editingIndex !== null) ? data.decks[currentDeck].cards[editingIndex] : null;
-    renderEditImagePreview(card ? card.img : null);
+    renderEditImagePreview(side, card ? (side === "q" ? card.img : cardAnswerImg(card)) : null);
     return;
   }
   const reader = new FileReader();
-  reader.onload = e => renderEditImagePreview(e.target.result);
+  reader.onload = e => renderEditImagePreview(side, e.target.result);
   reader.readAsDataURL(file);
 }
 
@@ -4702,6 +4804,7 @@ function saveEdit() {
   const newQ = document.getElementById("editQ").value.trim();
   const newA = document.getElementById("editA").value.trim();
   const imgFile = document.getElementById("editImg").files[0];
+  const aImgFile = document.getElementById("editAImg").files[0];
 
   if (!newQ || !newA) {
     alert("Question and Answer cannot be empty.");
@@ -4711,8 +4814,7 @@ function saveEdit() {
   // Update the card. deck.cards is now the single source of truth (no more
   // parallel originalCards array to keep in sync), so editingIndex always
   // refers to the right card regardless of study-session state.
-  deck.cards[editingIndex].q = newQ;
-  deck.cards[editingIndex].a = newA;
+  const card = deck.cards[editingIndex];
 
   function finishSave() {
     save();
@@ -4721,19 +4823,19 @@ function saveEdit() {
     alert("Card updated.");
   }
 
-  if (imgFile) {
-    const reader = new FileReader();
-    reader.onload = e => {
-      deck.cards[editingIndex].img = e.target.result;
-      finishSave();
-    };
-    reader.onerror = () => {
-      alert("Couldn't read the selected image — no changes were saved. Please try again.");
-    };
-    reader.readAsDataURL(imgFile);
-  } else {
+  // Pictures are read first so a failed read leaves the card untouched.
+  Promise.all([readImageFile(imgFile), readImageFile(aImgFile)]).then(([qSrc, aSrc]) => {
+    // A legacy single-picture card shows its picture on both sides; pin
+    // that down before replacing either one so the other side keeps it.
+    if (card.aImg === undefined) card.aImg = card.img || null;
+    card.q = newQ;
+    card.a = newA;
+    if (qSrc) card.img = qSrc;
+    if (aSrc) card.aImg = aSrc;
     finishSave();
-  }
+  }).catch(() => {
+    alert("Couldn't read the selected image — no changes were saved. Please try again.");
+  });
 }
 
 function deleteCard() {
@@ -4774,7 +4876,192 @@ function clearAddCardFields() {
   document.getElementById("newQ").value = "";
   document.getElementById("newA").value = "";
   document.getElementById("newImg").value = "";   // clears the file input
+  document.getElementById("newAImg").value = "";
 }
+
+// ---------------------------------------------------------------------
+// Card picture zoom/pan, in place on the card.
+//
+// Touch: pinch to zoom (1x-5x) around the fingers, drag with one finger to
+// pan once zoomed, double-tap to zoom in to 2.5x / back out. Mouse:
+// trackpad pinch (ctrl+wheel) zooms, drag pans, double-click toggles.
+// Uses Touch Events on touch devices (the same choice the draw canvas
+// made, since iPadOS Pointer Events were unreliable there). Listeners are
+// delegated on #card, because its contents are replaced for every card,
+// and they only act on touches that start on a .card-img-wrap, so the
+// draw canvas (outside #card) is never affected. Every new card renders
+// a fresh <img>, so zoom always starts at 1x.
+const CARD_IMG_MAX_ZOOM = 5;
+const CARD_IMG_TAP_ZOOM = 2.5;
+const cardImgZoomState = new WeakMap(); // wrap -> { s, tx, ty }
+let cardImgGesture = null;
+let cardImgLastTap = { time: 0, x: 0, y: 0, wrap: null };
+
+function getCardImgState(wrap) {
+  let st = cardImgZoomState.get(wrap);
+  if (!st) { st = { s: 1, tx: 0, ty: 0 }; cardImgZoomState.set(wrap, st); }
+  return st;
+}
+
+function applyCardImgTransform(wrap, st) {
+  const img = wrap.querySelector("img");
+  if (!img) return;
+  const w = wrap.clientWidth, h = wrap.clientHeight;
+  st.s = Math.min(CARD_IMG_MAX_ZOOM, Math.max(1, st.s));
+  // Keep the zoomed picture covering its box (no empty gaps when panning).
+  st.tx = Math.min(0, Math.max(w - w * st.s, st.tx));
+  st.ty = Math.min(0, Math.max(h - h * st.s, st.ty));
+  if (st.s <= 1.001) { st.s = 1; st.tx = 0; st.ty = 0; }
+  img.style.transform = st.s === 1 ? "" : "translate(" + st.tx + "px," + st.ty + "px) scale(" + st.s + ")";
+  wrap.classList.toggle("zoomed", st.s > 1);
+}
+
+// Zoom to newScale keeping the picture point under (px,py) — coordinates
+// relative to the wrap — fixed under that same point.
+function zoomCardImgAt(wrap, st, newScale, px, py) {
+  const cx = (px - st.tx) / st.s, cy = (py - st.ty) / st.s;
+  st.s = Math.min(CARD_IMG_MAX_ZOOM, Math.max(1, newScale));
+  st.tx = px - cx * st.s;
+  st.ty = py - cy * st.s;
+  applyCardImgTransform(wrap, st);
+}
+
+function toggleCardImgZoom(wrap, clientX, clientY) {
+  const st = getCardImgState(wrap);
+  const r = wrap.getBoundingClientRect();
+  if (st.s > 1) { st.s = 1; applyCardImgTransform(wrap, st); }
+  else zoomCardImgAt(wrap, st, CARD_IMG_TAP_ZOOM, clientX - r.left, clientY - r.top);
+}
+
+function cardImgTouchStart(e) {
+  const wrap = e.target.closest && e.target.closest(".card-img-wrap");
+  if (!wrap || !cardEl.contains(wrap)) return;
+  const st = getCardImgState(wrap);
+  const r = wrap.getBoundingClientRect();
+  const t = e.touches;
+  if (t.length >= 2) {
+    e.preventDefault(); // our pinch, not the page's
+    const mx = (t[0].clientX + t[1].clientX) / 2 - r.left;
+    const my = (t[0].clientY + t[1].clientY) / 2 - r.top;
+    cardImgGesture = {
+      wrap, type: "pinch",
+      d0: Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1,
+      s0: st.s, cx: (mx - st.tx) / st.s, cy: (my - st.ty) / st.s
+    };
+  } else if (t.length === 1) {
+    if (st.s > 1) e.preventDefault(); // zoomed: one finger pans the picture
+    cardImgGesture = {
+      wrap, type: "pan", moved: false,
+      x0: t[0].clientX, y0: t[0].clientY, tx0: st.tx, ty0: st.ty
+    };
+  }
+}
+
+function cardImgTouchMove(e) {
+  const g = cardImgGesture;
+  if (!g) return;
+  const st = getCardImgState(g.wrap);
+  const r = g.wrap.getBoundingClientRect();
+  const t = e.touches;
+  if (g.type === "pinch" && t.length >= 2) {
+    e.preventDefault();
+    const d = Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const mx = (t[0].clientX + t[1].clientX) / 2 - r.left;
+    const my = (t[0].clientY + t[1].clientY) / 2 - r.top;
+    st.s = Math.min(CARD_IMG_MAX_ZOOM, Math.max(1, g.s0 * d / g.d0));
+    // Picture point that started under the fingers' midpoint follows it,
+    // so moving both fingers also pans.
+    st.tx = mx - g.cx * st.s;
+    st.ty = my - g.cy * st.s;
+    applyCardImgTransform(g.wrap, st);
+  } else if (g.type === "pan" && t.length === 1) {
+    const dx = t[0].clientX - g.x0, dy = t[0].clientY - g.y0;
+    if (Math.abs(dx) > 8 || Math.abs(dy) > 8) g.moved = true;
+    if (st.s > 1) {
+      e.preventDefault();
+      st.tx = g.tx0 + dx;
+      st.ty = g.ty0 + dy;
+      applyCardImgTransform(g.wrap, st);
+    }
+  }
+}
+
+function cardImgTouchEnd(e) {
+  const g = cardImgGesture;
+  if (!g) return;
+  if (e.touches.length === 0) {
+    if (g.type === "pan" && !g.moved && e.type === "touchend") {
+      // Double-tap detection (second tap within 300ms, near the first).
+      const ct = e.changedTouches[0];
+      const now = Date.now();
+      const last = cardImgLastTap;
+      if (last.wrap === g.wrap && now - last.time < 300 &&
+          Math.hypot(ct.clientX - last.x, ct.clientY - last.y) < 30) {
+        e.preventDefault(); // also stops Safari's own double-tap zoom
+        toggleCardImgZoom(g.wrap, ct.clientX, ct.clientY);
+        cardImgLastTap = { time: 0, x: 0, y: 0, wrap: null };
+      } else {
+        cardImgLastTap = { time: now, x: ct.clientX, y: ct.clientY, wrap: g.wrap };
+      }
+    }
+    cardImgGesture = null;
+  } else if (e.touches.length === 1 && g.type === "pinch") {
+    // Lifted one finger of a pinch: carry on panning with the other.
+    const st = getCardImgState(g.wrap);
+    cardImgGesture = {
+      wrap: g.wrap, type: "pan", moved: true,
+      x0: e.touches[0].clientX, y0: e.touches[0].clientY, tx0: st.tx, ty0: st.ty
+    };
+  }
+}
+
+cardEl.addEventListener("touchstart", cardImgTouchStart, { passive: false });
+cardEl.addEventListener("touchmove", cardImgTouchMove, { passive: false });
+cardEl.addEventListener("touchend", cardImgTouchEnd, { passive: false });
+cardEl.addEventListener("touchcancel", cardImgTouchEnd, { passive: false });
+// iOS Safari's proprietary pinch events: stop the page zooming instead.
+["gesturestart", "gesturechange"].forEach(type => {
+  cardEl.addEventListener(type, e => {
+    if (e.target.closest && e.target.closest(".card-img-wrap")) e.preventDefault();
+  }, { passive: false });
+});
+
+// Mouse / trackpad.
+cardEl.addEventListener("wheel", e => {
+  const wrap = e.target.closest && e.target.closest(".card-img-wrap");
+  if (!wrap || !e.ctrlKey) return; // plain wheel keeps scrolling the page
+  e.preventDefault();
+  const st = getCardImgState(wrap);
+  const r = wrap.getBoundingClientRect();
+  zoomCardImgAt(wrap, st, st.s * Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
+}, { passive: false });
+cardEl.addEventListener("dblclick", e => {
+  const wrap = e.target.closest && e.target.closest(".card-img-wrap");
+  if (wrap) toggleCardImgZoom(wrap, e.clientX, e.clientY);
+});
+cardEl.addEventListener("pointerdown", e => {
+  if (e.pointerType !== "mouse") return; // touch is handled above
+  const wrap = e.target.closest && e.target.closest(".card-img-wrap");
+  if (!wrap) return;
+  const st = getCardImgState(wrap);
+  if (st.s <= 1) return;
+  e.preventDefault();
+  const x0 = e.clientX, y0 = e.clientY, tx0 = st.tx, ty0 = st.ty;
+  const move = ev => { st.tx = tx0 + ev.clientX - x0; st.ty = ty0 + ev.clientY - y0; applyCardImgTransform(wrap, st); };
+  const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+});
+
+// A rotation/resize changes the picture's box, so drop back to 1x rather
+// than leave a now-invalid pan offset.
+window.addEventListener("resize", () => {
+  cardEl.querySelectorAll(".card-img-wrap").forEach(wrap => {
+    const st = getCardImgState(wrap);
+    st.s = 1;
+    applyCardImgTransform(wrap, st);
+  });
+});
 
 // ---------------------------------------------------------------------
 // Draw box (User Input Mode: Draw)

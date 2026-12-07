@@ -1,12 +1,18 @@
 //service-worker.js Flashcard app
-//Version 1.21
+//Version 1.22
 //SOC: Bumped CACHE version only (no logic changes here) so that
 //     index.html's new Edit Card popup (editing a card from the menu's
-//     Edit Cards list now opens a popup instead of inline fields) gets
-//     picked up by clients on their next "Check for Update" or fresh
-//     install.
+//     Edit Cards list now opens a popup with Question/Answer text and
+//     both pictures instead of inline fields) gets picked up by clients
+//     on their next "Check for Update" or fresh install.
+//
+//Version 1.21
+//SOC: Bumped CACHE version only (no logic changes here) so that
+//     index.html's card picture changes (separate question/answer
+//     pictures, text above pictures, pinch-zoom/pan) get picked up by
+//     clients on their next "Check for Update" or fresh install.
 
-const CACHE = "study-cards-v1.21";
+const CACHE = "study-cards-v1.22";
 
 const CORE_ASSETS = [
   "./",
