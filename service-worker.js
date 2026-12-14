@@ -1,4 +1,11 @@
 //service-worker.js Flashcard app
+//Version 1.23
+//SOC: Bumped CACHE version only (no logic changes here) so that
+//     index.html's picture storage fix (pictures shrunk before saving and
+//     kept in IndexedDB instead of localStorage, with automatic migration
+//     of existing pictures) gets picked up by clients on their next
+//     "Check for Update" or fresh install.
+//
 //Version 1.22
 //SOC: Bumped CACHE version only (no logic changes here) so that
 //     index.html's new Edit Card popup (editing a card from the menu's
@@ -12,7 +19,7 @@
 //     pictures, text above pictures, pinch-zoom/pan) get picked up by
 //     clients on their next "Check for Update" or fresh install.
 
-const CACHE = "study-cards-v1.22";
+const CACHE = "study-cards-v1.23";
 
 const CORE_ASSETS = [
   "./",
