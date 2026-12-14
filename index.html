@@ -1,5 +1,31 @@
 <!-- index.html Flashcard app-->
-<!-- Version 1.22, SOC: Edit Card popup.
+<!-- Version 1.23, SOC: Fix "Storage is full" after a few pictures.
+     Pictures were saved as base64 text inside localStorage, which browsers
+     cap at about 5 MB per site, so roughly four phone photos filled it.
+     (1) SHRINK ON ADD: readImageFile() now redraws each chosen picture at
+     no more than 1600px on its long side and re-encodes it as JPEG at 0.8
+     quality (white behind transparency), usually 150-500 KB instead of
+     several MB. Small pictures keep their original file when that is
+     smaller, small GIFs are left alone, and undecodable files are kept
+     as-is. Applies to Add Card and the Edit Card popup.
+     (2) INDEXEDDB STORAGE: pictures now live in IndexedDB (database
+     "flashcardsImages", store "images"), which can hold hundreds of MB.
+     The "studyData" localStorage JSON keeps only "idbimg:<id>" references,
+     swapped in by serializeData() during save(). In memory, card.img /
+     card.aImg still hold full data URLs once loaded, so study, editing and
+     Export All (backups still contain the pictures) work as before. A new
+     picture is saved inline until its IndexedDB write finishes, then
+     re-saved as a reference, so a reference never points at nothing; a
+     "full" error caused only by such an inline picture is not shown.
+     Pictures no card uses are deleted a few seconds after a save.
+     (3) MIGRATION: on first launch, pictures saved inline by older
+     versions are moved into IndexedDB automatically and localStorage
+     shrinks. If IndexedDB isn't available, storage falls back to the old
+     inline behaviour. Pictures still loading at startup render as soon as
+     they arrive (data-img-ref placeholders), and Export All waits until
+     they have loaded. Also asks the browser for persistent storage.
+     ----------------------------------------------------------------
+     Version 1.22, SOC: Edit Card popup.
      Tapping a card in Add/Edit > Edit Cards no longer expands the edit
      fields inline inside the menu (where they appeared below a possibly
      long card list and had to be scrolled to). It now opens an "Edit
@@ -1631,7 +1657,321 @@ let timerAccumulatedMs = 0;     // ms accumulated for currentDeck's in-progress 
 let timerSegmentStartTs = null; // Date.now() when the current running segment began, or null while paused
 let lastViewRecorded = { deck: null, index: null }; // dedupes recordCardView() across re-renders of the same card
 
+// ---------------------------------------------------------------------
+// Picture storage (v1.23). Card pictures used to be saved inline, as
+// base64 data URLs, inside the "studyData" localStorage entry. Browsers
+// cap localStorage at about 5 MB per site, so a handful of phone photos
+// filled it ("Storage is full"). Pictures now live in IndexedDB (which
+// can hold hundreds of MB) in the "images" store of the
+// "flashcardsImages" database, one record per picture, keyed by a short
+// id. The localStorage JSON only holds "idbimg:<id>" references in place
+// of each picture, so it stays tiny.
+//
+// In memory, card.img / card.aImg keep holding the full data URL (once
+// the pictures have loaded from IndexedDB at startup), so rendering,
+// editing and Export All work exactly as before. The swap to references
+// happens only while save() serializes. Safety rules:
+//   * A picture is only ever saved as a reference after its IndexedDB
+//     write has finished; until then save() keeps it inline and re-saves
+//     once the write lands, so a saved reference never points at nothing.
+//   * Pictures saved inline by older versions are moved into IndexedDB
+//     automatically on the first startup (the migration is just that
+//     first save after the pictures load).
+//   * Pictures no card refers to any more are deleted from IndexedDB a
+//     few seconds after a save, but only once startup loading finished.
+//   * If IndexedDB isn't available at all, everything falls back to the
+//     old inline storage.
+// ---------------------------------------------------------------------
+const IMG_REF_PREFIX = "idbimg:";
+const IMG_DB_NAME = "flashcardsImages";
+const IMG_STORE = "images";
+
+const imageStore = {
+  db: null,
+  available: false,    // true once IndexedDB opened successfully
+  loaded: false,       // true once every stored picture is in byId/idByUrl
+  settled: false,      // true once startup loading finished (or failed)
+  byId: new Map(),     // id -> data URL (every picture known to be in IndexedDB)
+  idByUrl: new Map(),  // data URL -> id
+  writing: new Map(),  // data URL -> Promise of its in-flight write
+  resaveQueued: false,
+  gcTimer: null,
+  ready: null          // Promise that settles once startup loading is done
+};
+
+function isImgRef(v) {
+  return typeof v === "string" && v.startsWith(IMG_REF_PREFIX);
+}
+
+// Turns a stored picture value into something an <img> can show: data
+// URLs pass through, references become the picture once it has loaded
+// (or stay a reference until then, which cardImgHtml() fills in later).
+function resolveImg(v) {
+  if (!isImgRef(v)) return v || null;
+  return imageStore.byId.get(v.slice(IMG_REF_PREFIX.length)) || v;
+}
+
+function idbRequest(req) {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+function idbTx(mode, fn) {
+  return new Promise((resolve, reject) => {
+    const tx = imageStore.db.transaction(IMG_STORE, mode);
+    fn(tx.objectStore(IMG_STORE));
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("IndexedDB transaction aborted"));
+  });
+}
+
+function openImageDb() {
+  return new Promise((resolve, reject) => {
+    if (!("indexedDB" in window)) { reject(new Error("IndexedDB not supported")); return; }
+    const req = indexedDB.open(IMG_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(IMG_STORE)) req.result.createObjectStore(IMG_STORE);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error("IndexedDB open blocked"));
+  });
+}
+
+function loadAllImages() {
+  return new Promise((resolve, reject) => {
+    const tx = imageStore.db.transaction(IMG_STORE, "readonly");
+    const req = tx.objectStore(IMG_STORE).openCursor();
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) return;
+      const id = String(cursor.key);
+      const url = cursor.value;
+      if (typeof url === "string") {
+        imageStore.byId.set(id, url);
+        if (!imageStore.idByUrl.has(url)) imageStore.idByUrl.set(url, id);
+      }
+      cursor.continue();
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+function genImageId() {
+  return "i" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+// Writes a picture to IndexedDB (once, however many cards use it) and
+// resolves with its id.
+function persistImage(url) {
+  if (imageStore.idByUrl.has(url)) return Promise.resolve(imageStore.idByUrl.get(url));
+  if (imageStore.writing.has(url)) return imageStore.writing.get(url);
+  const p = imageStore.ready.then(() => {
+    if (!imageStore.available) throw new Error("IndexedDB unavailable");
+    if (imageStore.idByUrl.has(url)) return imageStore.idByUrl.get(url);
+    const id = genImageId();
+    return idbTx("readwrite", store => store.put(url, id)).then(() => {
+      imageStore.byId.set(id, url);
+      imageStore.idByUrl.set(url, id);
+      return id;
+    });
+  });
+  imageStore.writing.set(url, p);
+  const done = () => imageStore.writing.delete(url);
+  p.then(done, done);
+  return p;
+}
+
+// Swaps the card picture fields for references while stringifying, and
+// reports which pictures still need writing to IndexedDB.
+function serializeData() {
+  const pending = [];
+  const json = JSON.stringify(data, function (key, value) {
+    if (key !== "img" && key !== "aImg") return value;
+    if (isImgRef(value)) return value;
+    if (typeof value === "string" && value.startsWith("data:") && imageStore.available) {
+      const id = imageStore.idByUrl.get(value);
+      if (id) return IMG_REF_PREFIX + id;
+      pending.push(value);
+    }
+    return value; // inline until its IndexedDB write finishes
+  });
+  return { json, pending };
+}
+
+// Called by save() when some pictures haven't been written to IndexedDB
+// yet: writes them, then saves again so they're stored as references.
+// Returns a Promise that is true if that follow-up save succeeded (it is
+// quiet: the caller decides whether a failure needs an alert).
+function flushPendingImages(pending) {
+  if (imageStore.resaveQueued) return imageStore.resaveQueued;
+  imageStore.resaveQueued = Promise.all(pending.map(persistImage)).then(
+    () => { imageStore.resaveQueued = false; return save(true); },
+    err => {
+      imageStore.resaveQueued = false;
+      console.error("Couldn't store picture(s) in IndexedDB:", err);
+      return false;
+    }
+  );
+  return imageStore.resaveQueued;
+}
+
+// Ids of every picture a card currently uses (walked fresh each time so
+// cleanup never races a newer edit).
+function usedImageIds() {
+  const used = new Set();
+  const note = v => {
+    if (isImgRef(v)) used.add(v.slice(IMG_REF_PREFIX.length));
+    else if (typeof v === "string" && imageStore.idByUrl.has(v)) used.add(imageStore.idByUrl.get(v));
+  };
+  Object.values(data.decks || {}).forEach(deck => {
+    if (!deck || !Array.isArray(deck.cards)) return;
+    deck.cards.forEach(card => { if (card) { note(card.img); note(card.aImg); } });
+  });
+  return used;
+}
+
+// Deletes pictures that no card refers to any more, a few seconds after a
+// successful save. Skipped until startup loading finished, while pictures
+// are still being written, and while a corrupted-data backup exists (its
+// references would otherwise lose their pictures).
+function scheduleImageGc() {
+  if (!imageStore.available || !imageStore.loaded) return;
+  clearTimeout(imageStore.gcTimer);
+  imageStore.gcTimer = setTimeout(() => {
+    try { if (localStorage.getItem("studyData_corrupted_backup")) return; } catch (e) { return; }
+    if (imageStore.writing.size > 0 || imageStore.resaveQueued) return; // the next save will clean up
+    const used = usedImageIds();
+    const stale = [];
+    imageStore.byId.forEach((url, id) => { if (!used.has(id)) stale.push(id); });
+    if (stale.length === 0) return;
+    idbTx("readwrite", store => stale.forEach(id => store.delete(id))).then(() => {
+      stale.forEach(id => {
+        const url = imageStore.byId.get(id);
+        imageStore.byId.delete(id);
+        if (imageStore.idByUrl.get(url) === id) imageStore.idByUrl.delete(url);
+      });
+    }).catch(err => console.warn("Picture cleanup failed:", err));
+  }, 3000);
+}
+
+// Replaces references in the loaded decks with the pictures themselves
+// and fills in any <img> that was drawn before the pictures loaded.
+function hydrateImages() {
+  Object.values(data.decks || {}).forEach(deck => {
+    if (!deck || !Array.isArray(deck.cards)) return;
+    deck.cards.forEach(card => {
+      if (!card) return;
+      if (isImgRef(card.img)) card.img = resolveImg(card.img);
+      if (isImgRef(card.aImg)) card.aImg = resolveImg(card.aImg);
+    });
+  });
+  document.querySelectorAll("img[data-img-ref]").forEach(el => {
+    const src = resolveImg(el.getAttribute("data-img-ref"));
+    if (!isImgRef(src)) {
+      el.src = src;
+      el.removeAttribute("data-img-ref");
+    }
+  });
+}
+
+function initImageStore() {
+  imageStore.ready = openImageDb()
+    .then(db => {
+      imageStore.db = db;
+      imageStore.available = true;
+      return loadAllImages();
+    })
+    .then(() => { imageStore.loaded = true; }, err => {
+      console.warn("IndexedDB unavailable; pictures stay in localStorage:", err);
+      imageStore.available = false;
+    })
+    .then(() => { imageStore.settled = true; });
+
+  imageStore.ready.then(() => {
+    if (!imageStore.loaded) return;
+    hydrateImages();
+    // Ask the browser not to evict our storage under pressure (no-op
+    // where unsupported).
+    if (navigator.storage && navigator.storage.persist) {
+      navigator.storage.persist().catch(() => {});
+    }
+    // Migration + cleanup: moves any inline pictures (from versions
+    // before 1.23) into IndexedDB and drops unused ones.
+    save(true);
+  });
+}
+
+// ---------------------------------------------------------------------
+// Picture shrinking (v1.23). Phone photos are often 3-12 MB; a flashcard
+// never needs more than about 1600px on its long side. Each chosen
+// picture is redrawn at that size at most and re-encoded as JPEG (0.8
+// quality, white behind any transparency), which typically brings it to
+// 150-500 KB. A picture already small enough keeps its original file if
+// re-encoding wouldn't make it smaller, and small GIFs are left alone so
+// they keep animating. If the browser can't decode the file, the
+// original is kept.
+// ---------------------------------------------------------------------
+const IMG_MAX_DIM = 1600;
+const IMG_JPEG_QUALITY = 0.8;
+
+function readFileAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = e => resolve(e.target.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+function shrinkImageDataURL(src, mimeType) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth, h = img.naturalHeight;
+        if (!w || !h) { resolve(src); return; }
+        const scale = Math.min(1, IMG_MAX_DIM / Math.max(w, h));
+        if (mimeType === "image/gif" && scale === 1) { resolve(src); return; }
+        const cw = Math.max(1, Math.round(w * scale));
+        const ch = Math.max(1, Math.round(h * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = cw;
+        canvas.height = ch;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(img, 0, 0, cw, ch);
+        const out = canvas.toDataURL("image/jpeg", IMG_JPEG_QUALITY);
+        canvas.width = canvas.height = 0; // frees the bitmap promptly on iOS
+        if (!out.startsWith("data:image/jpeg")) { resolve(src); return; }
+        resolve(scale === 1 && out.length >= src.length ? src : out);
+      } catch (err) {
+        reject(err);
+      }
+    };
+    img.onerror = () => reject(new Error("Couldn't decode picture"));
+    img.src = src;
+  });
+}
+
+function readImageFile(file) {
+  if (!file) return Promise.resolve(null);
+  return readFileAsDataURL(file).then(src =>
+    shrinkImageDataURL(src, file.type).catch(err => {
+      console.warn("Picture couldn't be shrunk; keeping the original:", err);
+      return src;
+    })
+  );
+}
+
 let data = loadData();
+initImageStore();
 let currentDeck = null;
 
 // Session-only-in-the-sense-of-"not deck.cards" study state. sessionQueue and
@@ -1678,7 +2018,7 @@ let lastDragOverEl = null;
 
 // Single source of truth for the version shown in the menu. Keep this in
 // step with the CACHE name in service-worker.js when releasing an update.
-const APP_VERSION = "1.22";
+const APP_VERSION = "1.23";
 let reloadingForUpdate = false; // guards against reloading more than once
 
 // Cache frequently-used DOM lookups once instead of re-querying on every call.
@@ -2401,18 +2741,50 @@ function updateTimerDisplay() {
   el.textContent = formatDuration(getCurrentTimerElapsedMs());
 }
 
-function save(){
+// Saves the decks. Pictures go to IndexedDB (see "Picture storage"
+// above); only references to them are written here. quiet=true is used
+// by the startup migration, which shouldn't alert on its own.
+function save(quiet){
+  let serialized;
   try {
-    localStorage.setItem("studyData", JSON.stringify(data));
-    return true;
+    serialized = serializeData();
   } catch (err) {
     console.error("Save failed:", err);
-    if (err && err.name === "QuotaExceededError") {
-      alert("Storage is full, so this change wasn't saved. Try removing an image, deleting some old cards, or exporting a deck and clearing it out.");
-    } else {
-      alert("Something went wrong saving your changes, so they weren't saved. Please try again.");
-    }
+    if (!quiet) alert("Something went wrong saving your changes, so they weren't saved. Please try again.");
     return false;
+  }
+  const { json, pending } = serialized;
+
+  // New pictures are saved inline for now and swapped for references by
+  // a follow-up save as soon as their IndexedDB write finishes.
+  const flushed = pending.length ? flushPendingImages(pending) : null;
+
+  try {
+    localStorage.setItem("studyData", json);
+    if (!flushed) scheduleImageGc();
+    return true;
+  } catch (err) {
+    if (flushed && err && err.name === "QuotaExceededError") {
+      // Too big only because the new pictures are still inline. The
+      // follow-up save stores them as references; warn only if it fails.
+      flushed.then(ok => {
+        if (ok) return;
+        console.error("Save failed:", err);
+        if (!quiet) alertSaveFailed(err);
+      });
+      return true;
+    }
+    console.error("Save failed:", err);
+    if (!quiet) alertSaveFailed(err);
+    return false;
+  }
+}
+
+function alertSaveFailed(err) {
+  if (err && err.name === "QuotaExceededError") {
+    alert("Storage is full, so this change wasn't saved. Try removing an image, deleting some old cards, or exporting a deck and clearing it out.");
+  } else {
+    alert("Something went wrong saving your changes, so they weren't saved. Please try again.");
   }
 }
 
@@ -2536,31 +2908,25 @@ function nl2br(str) {
 // ANSWER picture. Cards made before separate pictures existed have no
 // aImg key at all, and keep showing their single picture on both sides
 // (an explicit aImg of null means "no answer picture").
+// Both go through resolveImg() so a picture still loading from IndexedDB
+// at startup comes back as its "idbimg:" reference.
 function cardQuestionImg(card) {
-  return card.img || null;
+  return resolveImg(card.img);
 }
 function cardAnswerImg(card) {
-  return card.aImg !== undefined ? (card.aImg || null) : (card.img || null);
+  return resolveImg(card.aImg !== undefined ? card.aImg : card.img);
 }
 function cardImgHtml(src) {
   if (!src) return "";
   const safe = String(src).replace(/"/g, "&quot;");
-  return '<div class="card-img-wrap"><img class="card-img" src="' + safe + '" alt="" draggable="false"></div>';
+  // Not loaded yet: hydrateImages() sets src once it is.
+  const attr = isImgRef(src) ? 'data-img-ref="' + safe + '"' : 'src="' + safe + '"';
+  return '<div class="card-img-wrap"><img class="card-img" ' + attr + ' alt="" draggable="false"></div>';
 }
 // One face of a card: text always above its picture.
 function cardFaceHtml(text, imgSrc) {
   return '<div class="inner">' + nl2br(text) + '</div>' + cardImgHtml(imgSrc);
 }
-function readImageFile(file) {
-  return new Promise((resolve, reject) => {
-    if (!file) { resolve(null); return; }
-    const reader = new FileReader();
-    reader.onload = e => resolve(e.target.result);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
-
 function shuffle(arr) {
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -4518,6 +4884,12 @@ function exportCurrentDeck() {
 }
 
 function exportAllDecks() {
+  // The backup carries the pictures themselves, so wait until they've
+  // loaded from IndexedDB (normally well under a second after launch).
+  if (!imageStore.settled) {
+    alert("Pictures are still loading. Please try again in a moment.");
+    return;
+  }
   const backup = {
     version: "2.0",
     exportedDate: new Date().toISOString(),
@@ -4737,7 +5109,9 @@ function renderEditImagePreview(side, src) {
   box.innerHTML = "";
   if (src) {
     const img = document.createElement("img");
-    img.src = src;
+    src = resolveImg(src);
+    if (isImgRef(src)) img.setAttribute("data-img-ref", src); // filled in once loaded
+    else img.src = src;
     img.alt = "Card picture";
     box.appendChild(img);
   } else {
@@ -4757,7 +5131,7 @@ function openEditCardModal(index) {
   document.getElementById("editA").value = card.a;
   document.getElementById("editImg").value = "";   // only used to replace
   document.getElementById("editAImg").value = "";
-  renderEditImagePreview("q", card.img);
+  renderEditImagePreview("q", cardQuestionImg(card));
   renderEditImagePreview("a", cardAnswerImg(card));
 
   const modal = document.getElementById("editCardModal");
@@ -4782,7 +5156,7 @@ function previewEditImage(side) {
   const file = document.getElementById(EDIT_IMG_FIELDS[side].input).files[0];
   if (!file) {
     const card = (currentDeck && editingIndex !== null) ? data.decks[currentDeck].cards[editingIndex] : null;
-    renderEditImagePreview(side, card ? (side === "q" ? card.img : cardAnswerImg(card)) : null);
+    renderEditImagePreview(side, card ? (side === "q" ? cardQuestionImg(card) : cardAnswerImg(card)) : null);
     return;
   }
   const reader = new FileReader();
