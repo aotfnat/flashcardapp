@@ -1,5 +1,20 @@
 <!-- index.html Flashcard app-->
-<!-- Version 1.25, SOC: Add Card popup.
+<!-- Version 1.26, SOC: No page zoom, "Active deck:" label, Settings order.
+     (1) Pinch-to-zoom and double-tap zoom of the page are turned off: the
+     viewport tag adds maximum-scale=1 and user-scalable=no; because iOS
+     Safari ignores those, a document-level script also cancels Safari's
+     gesturestart/gesturechange/gestureend events and any two-finger
+     touchmove, and <html> gets touch-action: manipulation (stops
+     double-tap zoom). Card picture pinch/double-tap zoom and the draw
+     canvas still work, since they handle their own touches.
+     (2) The Add/Edit menu's "Adding to:" label now reads "Active deck:".
+     (3) Settings buttons reordered, top to bottom: Track Deck Stats,
+     Show Q&A Together, Track Time to Completion, User Input Mode, Repeat
+     Incorrect Cards, Theme. The Draw Debug button and toggleDrawDebug()
+     are removed; the debug log is now always off and its saved
+     preference is cleared.
+     ----------------------------------------------------------------
+     Version 1.25, SOC: Add Card popup.
      The Question / Answer boxes and the two picture inputs that sat inside
      the Add/Edit menu are gone; the menu keeps its "Add Card" button,
      which now opens an "Add Card" popup (#addCardModal), built like the
@@ -377,7 +392,7 @@
 <!DOCTYPE html>
 <html>
 <head>
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>FlashCards</title>
 <link rel="manifest" href="manifest.json">
 
@@ -459,6 +474,11 @@ button {
   max-width: 420px;
   box-sizing: border-box;
   touch-action: manipulation;   /* better touch response */
+}
+
+/* v1.26: no double-tap zoom anywhere (pinch is blocked in script). */
+html {
+  touch-action: manipulation;
 }
 
 @media (min-width: 400px) {
@@ -1452,7 +1472,7 @@ body.dragging-active {
       <p class="deck-context-label" id="addEditDisabledNote">Exit multi-select / multi-deck study to add or edit cards.</p>
 
       <div id="addEditFormArea">
-        <p class="deck-context-label">Adding to: <strong id="addCardDeckName">–</strong></p>
+        <p class="deck-context-label">Active deck: <strong id="addCardDeckName">–</strong></p>
         <button onclick="openAddCardModal()">Add Card</button>
 
         <div class="collapsible-section">
@@ -1511,13 +1531,12 @@ body.dragging-active {
   <div class="menu-section" id="sectionSettings">
     <h3 class="menu-section-header" onclick="toggleMenuSection('sectionSettings')">Settings</h3>
     <div class="menu-section-content">
-      <button onclick="toggleInputMode()">User Input Mode: <span id="inputModeStatus">OFF</span></button>
-      <button onclick="toggleShowBoth()">Show Q&amp;A Together: <span id="showBothStatus">OFF</span></button>
-      <button onclick="toggleRepeatIncorrect()">Repeat Incorrect Cards: <span id="repeatIncorrectStatus">ON</span></button>
-      <button onclick="toggleTimeToCompletion()">Track Time to Completion: <span id="timeToCompletionStatus">OFF</span></button>
       <button onclick="toggleStatsTracking()">Track Deck Stats: <span id="statsTrackingStatus">ON</span></button>
+      <button onclick="toggleShowBoth()">Show Q&amp;A Together: <span id="showBothStatus">OFF</span></button>
+      <button onclick="toggleTimeToCompletion()">Track Time to Completion: <span id="timeToCompletionStatus">OFF</span></button>
+      <button onclick="toggleInputMode()">User Input Mode: <span id="inputModeStatus">OFF</span></button>
+      <button onclick="toggleRepeatIncorrect()">Repeat Incorrect Cards: <span id="repeatIncorrectStatus">ON</span></button>
       <button onclick="toggleTheme()">Theme: <span id="themeModeStatus">Dark</span></button>
-      <button onclick="toggleDrawDebug()">Draw Debug: <span id="drawDebugStatus">OFF</span></button>
 
       <h4>App Info</h4>
       <p id="appVersionLabel" style="color:#aaa; font-size:14px; margin:8px 0;">Version</p>
@@ -2086,7 +2105,7 @@ let lastDragOverEl = null;
 
 // Single source of truth for the version shown in the menu. Keep this in
 // step with the CACHE name in service-worker.js when releasing an update.
-const APP_VERSION = "1.25";
+const APP_VERSION = "1.26";
 let reloadingForUpdate = false; // guards against reloading more than once
 
 // Cache frequently-used DOM lookups once instead of re-querying on every call.
@@ -4079,7 +4098,7 @@ function restartDeck(){
   startSession(false); // explicit reset — ignore/overwrite any saved resume point
 }
 
-// Keeps the "Adding to: X" / "Editing: X" labels above the Add Card and
+// Keeps the "Active deck: X" / "Editing: X" labels above the Add Card and
 // Edit Cards forms in sync with currentDeck, now that those controls live
 // in the Add/Edit section instead of right next to the deck list. Also
 // keeps the Add/Edit form's disabled state in sync, since both depend on
@@ -5598,6 +5617,22 @@ window.addEventListener("resize", () => {
 });
 
 // ---------------------------------------------------------------------
+// No page zoom (v1.26). iOS Safari ignores user-scalable=no in the
+// viewport tag, so pinch-zoom is also blocked here: Safari's own gesture
+// events are cancelled and any two-finger touchmove is cancelled. This
+// runs at the document, after the card picture's own pinch handler above
+// has already zoomed the picture, so picture zoom keeps working. The draw
+// canvas uses Pointer Events with touch-action:none and is unaffected.
+// Double-tap zoom is blocked by touch-action: manipulation on <html>.
+// ---------------------------------------------------------------------
+["gesturestart", "gesturechange", "gestureend"].forEach(type => {
+  document.addEventListener(type, e => e.preventDefault(), { passive: false });
+});
+document.addEventListener("touchmove", e => {
+  if (e.touches.length > 1 || (typeof e.scale === "number" && e.scale !== 1)) e.preventDefault();
+}, { passive: false });
+
+// ---------------------------------------------------------------------
 // Draw box (User Input Mode: Draw)
 //
 // Two stacked <canvas> elements at the exact same size: drawLinesCanvasEl
@@ -5619,23 +5654,12 @@ try {
 // pointerId/pointerType/coordinates/timestamp, to a small fixed panel above
 // the bottom bar. Kept intentionally simple (plain array + textContent,
 // capped length) since this is a diagnostic tool, not a feature.
-let drawDebugEnabled = false;
-try {
-  drawDebugEnabled = localStorage.getItem("flashcardsDrawDebug") === "true";
-} catch (e) { /* localStorage unavailable — default to off */ }
+// v1.26: the Settings button was removed, so the log is always off; any
+// saved "on" preference from earlier versions is cleared.
+const drawDebugEnabled = false;
+try { localStorage.removeItem("flashcardsDrawDebug"); } catch (e) { /* ignore */ }
 
 let drawDebugLines = [];
-
-function toggleDrawDebug() {
-  drawDebugEnabled = !drawDebugEnabled;
-  try {
-    localStorage.setItem("flashcardsDrawDebug", drawDebugEnabled ? "true" : "false");
-  } catch (e) { /* best effort — preference just won't persist */ }
-  const status = document.getElementById("drawDebugStatus");
-  if (status) status.textContent = drawDebugEnabled ? "ON" : "OFF";
-  if (!drawDebugEnabled) { drawDebugLines = []; }
-  updateDrawDebugPanelVisibility();
-}
 
 function updateDrawDebugPanelVisibility() {
   const panel = document.getElementById("drawDebugPanel");
@@ -6017,9 +6041,6 @@ if (showBothStatusEl) showBothStatusEl.textContent = showBothMode ? "ON" : "OFF"
 const repeatIncorrectStatusEl = document.getElementById("repeatIncorrectStatus");
 if (repeatIncorrectStatusEl) repeatIncorrectStatusEl.textContent = repeatIncorrectEnabled ? "ON" : "OFF";
 
-const drawDebugStatusEl = document.getElementById("drawDebugStatus");
-if (drawDebugStatusEl) drawDebugStatusEl.textContent = drawDebugEnabled ? "ON" : "OFF";
-updateDrawDebugPanelVisibility();
 
 const timeToCompletionStatusEl = document.getElementById("timeToCompletionStatus");
 if (timeToCompletionStatusEl) timeToCompletionStatusEl.textContent = timeToCompletionEnabled ? "ON" : "OFF";

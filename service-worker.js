@@ -1,4 +1,10 @@
 //service-worker.js Flashcard app
+//Version 1.26
+//SOC: Bumped CACHE version only (no logic changes here) so that
+//     index.html's changes (page zoom turned off, "Active deck:" label,
+//     reordered Settings without Draw Debug) get picked up by clients on
+//     their next "Check for Update" or fresh install.
+//
 //Version 1.25
 //SOC: Bumped CACHE version only (no logic changes here) so that
 //     index.html's new Add Card popup (the menu's Add Card button now
@@ -32,7 +38,7 @@
 //     pictures, text above pictures, pinch-zoom/pan) get picked up by
 //     clients on their next "Check for Update" or fresh install.
 
-const CACHE = "study-cards-v1.25";
+const CACHE = "study-cards-v1.26";
 
 const CORE_ASSETS = [
   "./",
