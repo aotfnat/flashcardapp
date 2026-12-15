@@ -1,5 +1,21 @@
 <!-- index.html Flashcard app-->
-<!-- Version 1.24, SOC: Fix Show Answer, Correct and Incorrect all showing
+<!-- Version 1.25, SOC: Add Card popup.
+     The Question / Answer boxes and the two picture inputs that sat inside
+     the Add/Edit menu are gone; the menu keeps its "Add Card" button,
+     which now opens an "Add Card" popup (#addCardModal), built like the
+     Edit Card popup (same .modal-overlay / .edit-card-box styles). It
+     shows the deck being added to, Question and Answer fields, and a
+     Question picture and Answer picture input, each with a live preview
+     (or "No picture"). Pictures are still shrunk by readImageFile() and
+     stored in IndexedDB as in v1.23. Buttons: "Add Card" saves and closes,
+     "Add & Next" saves and clears the popup for the next card (with a
+     short "Card added" note), "Cancel" closes without saving; Escape also
+     closes. openAddCardModal()/closeAddCardModal() are the new entry
+     points; addCard() now reads the popup's fields (addQ, addA, addImg,
+     addAImg) and takes a keepOpen flag. The image preview code is shared
+     through a new renderImagePreview(boxId, src) helper.
+     ----------------------------------------------------------------
+     Version 1.24, SOC: Fix Show Answer, Correct and Incorrect all showing
      at once after returning to the app. When a deck sat in the
      background long enough for the OS to kill the app, reopening it
      reloaded the page and restored the card through showQuestion() /
@@ -1206,6 +1222,19 @@ input, textarea, select {
   color: var(--muted-text);
 }
 
+/* Add Card popup (v1.25): third button is "Add & Next", not Delete. */
+.editor-buttons button.add-next-btn {
+  background: #1565c0;
+  color: white;
+}
+
+.add-card-status {
+  min-height: 1.2em;
+  margin: 8px 0 0;
+  font-size: 14px;
+  color: #1e8e3e;
+}
+
 .edit-card-img-preview img {
   display: block;
   max-width: 100%;
@@ -1423,15 +1452,8 @@ body.dragging-active {
       <p class="deck-context-label" id="addEditDisabledNote">Exit multi-select / multi-deck study to add or edit cards.</p>
 
       <div id="addEditFormArea">
-        <h4>Add Card</h4>
         <p class="deck-context-label">Adding to: <strong id="addCardDeckName">–</strong></p>
-        <textarea id="newQ" placeholder="Question"></textarea>
-        <textarea id="newA" placeholder="Answer"></textarea>
-        <label class="img-field-label" for="newImg">Question picture (optional)</label>
-        <input type="file" id="newImg" accept="image/*">
-        <label class="img-field-label" for="newAImg">Answer picture (optional)</label>
-        <input type="file" id="newAImg" accept="image/*">
-        <button onclick="addCard()">Add Card</button>
+        <button onclick="openAddCardModal()">Add Card</button>
 
         <div class="collapsible-section">
           <h3 class="collapsible-header" onclick="toggleEditSection()">Edit Cards</h3>
@@ -1529,6 +1551,37 @@ body.dragging-active {
     <div class="modal-buttons">
       <button style="background:#555; color:white;" onclick="closeDeleteDeckConfirmModal()">Cancel</button>
       <button style="background:#c62828; color:white;" onclick="confirmDeleteDeck()">Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add Card — the menu's Add Card button opens this popup to enter a new
+     card's question, answer and optional pictures (v1.25). -->
+<div class="modal-overlay" id="addCardModal" role="dialog" aria-modal="true" aria-labelledby="addCardTitle">
+  <div class="modal-box edit-card-box">
+    <h3 id="addCardTitle">Add Card</h3>
+    <p class="deck-context-label">Deck: <strong id="addCardModalDeck">–</strong></p>
+
+    <label class="edit-card-label" for="addQ">Question</label>
+    <textarea id="addQ" placeholder="Question" rows="3"></textarea>
+
+    <label class="edit-card-label" for="addA">Answer</label>
+    <textarea id="addA" placeholder="Answer" rows="3"></textarea>
+
+    <label class="edit-card-label" for="addImg">Question picture (optional)</label>
+    <div class="edit-card-img-preview" id="addImgPreview"></div>
+    <input type="file" id="addImg" accept="image/*" onchange="previewAddImage('q')">
+
+    <label class="edit-card-label" for="addAImg">Answer picture (optional)</label>
+    <div class="edit-card-img-preview" id="addAImgPreview"></div>
+    <input type="file" id="addAImg" accept="image/*" onchange="previewAddImage('a')">
+
+    <p class="add-card-status" id="addCardStatus" aria-live="polite"></p>
+
+    <div class="editor-buttons">
+      <button onclick="addCard(false)">Add Card</button>
+      <button onclick="closeAddCardModal()">Cancel</button>
+      <button class="add-next-btn" onclick="addCard(true)">Add &amp; Next</button>
     </div>
   </div>
 </div>
@@ -2033,7 +2086,7 @@ let lastDragOverEl = null;
 
 // Single source of truth for the version shown in the menu. Keep this in
 // step with the CACHE name in service-worker.js when releasing an update.
-const APP_VERSION = "1.24";
+const APP_VERSION = "1.25";
 let reloadingForUpdate = false; // guards against reloading more than once
 
 // Cache frequently-used DOM lookups once instead of re-querying on every call.
@@ -5082,7 +5135,64 @@ function toggleEditSection() {
   }
 }
 
-function addCard() {
+// ---------------------------------------------------------------------
+// Add Card popup (v1.25) — replaces the Question/Answer/picture inputs
+// that used to sit inside the Add/Edit menu section.
+// ---------------------------------------------------------------------
+
+const ADD_IMG_FIELDS = {
+  q: { input: "addImg",  preview: "addImgPreview" },
+  a: { input: "addAImg", preview: "addAImgPreview" }
+};
+
+let addCardStatusTimer = null;
+
+function setAddCardStatus(text) {
+  const el = document.getElementById("addCardStatus");
+  if (!el) return;
+  el.textContent = text;
+  clearTimeout(addCardStatusTimer);
+  if (text) addCardStatusTimer = setTimeout(() => { el.textContent = ""; }, 2500);
+}
+
+function openAddCardModal() {
+  if (!currentDeck) {
+    alert("Please select a deck first.");
+    return;
+  }
+  if (isFocusedDeck(currentDeck)) {
+    alert("Focused Study cards are managed by flagging — add cards from their original deck.");
+    return;
+  }
+  clearAddCardFields();
+  setAddCardStatus("");
+  document.getElementById("addCardModalDeck").textContent = currentDeck;
+  const modal = document.getElementById("addCardModal");
+  modal.classList.add("open");
+  modal.querySelector(".modal-box").scrollTop = 0;
+}
+
+function closeAddCardModal() {
+  document.getElementById("addCardModal").classList.remove("open");
+  clearAddCardFields();
+  setAddCardStatus("");
+}
+
+// Live preview of a picture chosen in the Add Card popup.
+function previewAddImage(side) {
+  const file = document.getElementById(ADD_IMG_FIELDS[side].input).files[0];
+  if (!file) {
+    renderImagePreview(ADD_IMG_FIELDS[side].preview, null);
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = e => renderImagePreview(ADD_IMG_FIELDS[side].preview, e.target.result);
+  reader.readAsDataURL(file);
+}
+
+// keepOpen: true for "Add & Next" (clear the popup for another card),
+// false for "Add Card" (close the popup once saved).
+function addCard(keepOpen) {
   if (!currentDeck) {
     alert("Please select a deck first.");
     return;
@@ -5093,25 +5203,34 @@ function addCard() {
     return;
   }
 
-  const q = document.getElementById("newQ").value.trim();
-  const a = document.getElementById("newA").value.trim();
-  const imgFile = document.getElementById("newImg").files[0];
-  const aImgFile = document.getElementById("newAImg").files[0];
+  const q = document.getElementById("addQ").value.trim();
+  const a = document.getElementById("addA").value.trim();
+  const imgFile = document.getElementById("addImg").files[0];
+  const aImgFile = document.getElementById("addAImg").files[0];
 
   if (!q || !a) {
     alert("Both Question and Answer are required.");
     return;
   }
 
+  const deckName = currentDeck;
   const card = { id: genCardId(), q, a, img: null, aImg: null };
-  const deck = data.decks[currentDeck];
+  const deck = data.decks[deckName];
 
   const finish = () => {
     deck.cards.push(card);
     save();
     renderDecks();
     renderCardList();     // refresh edit list if open
-    clearAddCardFields(); // ← clear the fields
+    if (keepOpen) {
+      clearAddCardFields();
+      setAddCardStatus(`Card ${deck.cards.length} added to ${deckName}.`);
+      const box = document.querySelector("#addCardModal .modal-box");
+      if (box) box.scrollTop = 0;
+      document.getElementById("addQ").focus();
+    } else {
+      closeAddCardModal();
+    }
   };
 
   Promise.all([readImageFile(imgFile), readImageFile(aImgFile)]).then(([qSrc, aSrc]) => {
@@ -5134,8 +5253,10 @@ const EDIT_IMG_FIELDS = {
   a: { input: "editAImg", preview: "editAImgPreview" }
 };
 
-function renderEditImagePreview(side, src) {
-  const box = document.getElementById(EDIT_IMG_FIELDS[side].preview);
+// Shared by the Add Card and Edit Card popups (v1.25).
+function renderImagePreview(boxId, src) {
+  const box = document.getElementById(boxId);
+  if (!box) return;
   box.innerHTML = "";
   if (src) {
     const img = document.createElement("img");
@@ -5147,6 +5268,10 @@ function renderEditImagePreview(side, src) {
   } else {
     box.textContent = "No picture";
   }
+}
+
+function renderEditImagePreview(side, src) {
+  renderImagePreview(EDIT_IMG_FIELDS[side].preview, src);
 }
 
 function openEditCardModal(index) {
@@ -5195,8 +5320,11 @@ function previewEditImage(side) {
 }
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && document.getElementById("editCardModal").classList.contains("open")) {
+  if (e.key !== "Escape") return;
+  if (document.getElementById("editCardModal").classList.contains("open")) {
     closeEditCardModal();
+  } else if (document.getElementById("addCardModal").classList.contains("open")) {
+    closeAddCardModal();
   }
 });
 
@@ -5277,10 +5405,12 @@ function cancelEdit() {
 }
 
 function clearAddCardFields() {
-  document.getElementById("newQ").value = "";
-  document.getElementById("newA").value = "";
-  document.getElementById("newImg").value = "";   // clears the file input
-  document.getElementById("newAImg").value = "";
+  document.getElementById("addQ").value = "";
+  document.getElementById("addA").value = "";
+  document.getElementById("addImg").value = "";   // clears the file inputs so a
+  document.getElementById("addAImg").value = "";  // picked file can't carry over
+  renderImagePreview("addImgPreview", null);
+  renderImagePreview("addAImgPreview", null);
 }
 
 // ---------------------------------------------------------------------

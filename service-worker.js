@@ -1,4 +1,11 @@
 //service-worker.js Flashcard app
+//Version 1.25
+//SOC: Bumped CACHE version only (no logic changes here) so that
+//     index.html's new Add Card popup (the menu's Add Card button now
+//     opens a popup for the question, answer and pictures instead of
+//     boxes inside the menu) gets picked up by clients on their next
+//     "Check for Update" or fresh install.
+//
 //Version 1.24
 //SOC: Bumped CACHE version only (no logic changes here) so that
 //     index.html's fix for Show Answer, Correct and Incorrect all showing
@@ -25,7 +32,7 @@
 //     pictures, text above pictures, pinch-zoom/pan) get picked up by
 //     clients on their next "Check for Update" or fresh install.
 
-const CACHE = "study-cards-v1.24";
+const CACHE = "study-cards-v1.25";
 
 const CORE_ASSETS = [
   "./",
