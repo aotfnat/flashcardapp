@@ -1,5 +1,16 @@
 <!-- index.html Flashcard app-->
-<!-- Version 1.23, SOC: Fix "Storage is full" after a few pictures.
+<!-- Version 1.24, SOC: Fix Show Answer, Correct and Incorrect all showing
+     at once after returning to the app. When a deck sat in the
+     background long enough for the OS to kill the app, reopening it
+     reloaded the page and restored the card through showQuestion() /
+     showMultiQuestion(), which only changed the Show button's label and
+     never hid Correct/Incorrect (visible by default in the HTML). Both
+     functions now set every bottom-bar button explicitly (Show Answer
+     visible with handleShow, Correct/Incorrect/Mark Done hidden), and
+     Correct/Incorrect are hidden by default in CSS so they can only
+     appear once showAnswer()/showMultiAnswer() turns them on.
+     ----------------------------------------------------------------
+     Version 1.23, SOC: Fix "Storage is full" after a few pictures.
      Pictures were saved as base64 text inside localStorage, which browsers
      cap at about 5 MB per site, so roughly four phone photos filled it.
      (1) SHRINK ON ADD: readImageFile() now redraws each chosen picture at
@@ -518,6 +529,10 @@ button {
 }
 
 #showBtn { background:#444; color:white; }
+
+/* Hidden until an answer is shown; JS turns them on in showAnswer(). */
+#correctBtn,
+#incorrectBtn { display: none; }
 
 #correctBtn {
   background: #1e8e3e;
@@ -2018,7 +2033,7 @@ let lastDragOverEl = null;
 
 // Single source of truth for the version shown in the menu. Keep this in
 // step with the CACHE name in service-worker.js when releasing an update.
-const APP_VERSION = "1.23";
+const APP_VERSION = "1.24";
 let reloadingForUpdate = false; // guards against reloading more than once
 
 // Cache frequently-used DOM lookups once instead of re-querying on every call.
@@ -4286,7 +4301,16 @@ function showQuestion() {
     drawBoxContainer.style.display = "none";
   }
 
+  // Set every bottom-bar button explicitly instead of relying on whatever
+  // the previous step left behind: after the OS kills a backgrounded app,
+  // the reload restores straight into this function with the buttons in
+  // their default (all visible) HTML state.
   showBtn.innerText = "Show Answer";
+  showBtn.onclick = handleShow;
+  showBtn.style.display = "block";
+  correctBtn.style.display = "none";
+  incorrectBtn.style.display = "none";
+  markDoneBtn.style.display = "none";
   showingAnswer = false;
   updateBackButton();
   updateCardCounter();
@@ -4590,7 +4614,13 @@ function showMultiQuestion() {
     drawBoxContainer.style.display = "none";
   }
 
+  // Same explicit button state as showQuestion() (see note there).
   showBtn.innerText = "Show Answer";
+  showBtn.onclick = handleShow;
+  showBtn.style.display = "block";
+  correctBtn.style.display = "none";
+  incorrectBtn.style.display = "none";
+  markDoneBtn.style.display = "none";
   updateBackButton();
   updateCardCounter();
   saveSession();

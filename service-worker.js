@@ -1,4 +1,10 @@
 //service-worker.js Flashcard app
+//Version 1.24
+//SOC: Bumped CACHE version only (no logic changes here) so that
+//     index.html's fix for Show Answer, Correct and Incorrect all showing
+//     at once after reopening a backgrounded app gets picked up by
+//     clients on their next "Check for Update" or fresh install.
+//
 //Version 1.23
 //SOC: Bumped CACHE version only (no logic changes here) so that
 //     index.html's picture storage fix (pictures shrunk before saving and
@@ -19,7 +25,7 @@
 //     pictures, text above pictures, pinch-zoom/pan) get picked up by
 //     clients on their next "Check for Update" or fresh install.
 
-const CACHE = "study-cards-v1.23";
+const CACHE = "study-cards-v1.24";
 
 const CORE_ASSETS = [
   "./",
