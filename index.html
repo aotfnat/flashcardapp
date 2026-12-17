@@ -1,5 +1,25 @@
 <!-- index.html Flashcard app-->
-<!-- Version 1.26, SOC: No page zoom, "Active deck:" label, Settings order.
+<!-- Version 1.27, SOC: Best time on deck start, Invert Q/A, Mark Not Done.
+     (1) A deck's start screen (Tap "Show Question" to begin) now also
+     shows "Best time: m:ss" under the prompt when the deck has at least
+     one recorded completion time (min of stats.completionTimes); with no
+     recorded time nothing extra is shown. Built by deckStartHtml().
+     (2) New Decks menu button right after Shuffle: "Invert Q/A: ON/OFF",
+     stored per deck as deck.invert. When ON, each card shows its answer
+     (and answer picture) first and the reveal button reads "Show
+     Question" to flip to the question; the start screen says Tap "Show
+     Answer" to begin. Show Q&A Together lists the answer first with a
+     "Question" label below. Works in multi-deck study per card's deck.
+     With decks selected in Select mode it toggles all selected decks.
+     Helpers: isDeckInverted(), cardFaces(), revealLabel(),
+     toggleInvert(), updateInvertStatus().
+     (3) End-of-deck Mark Done button: text is now white (was the
+     browser's default blue). If the deck (or every deck in a multi-deck
+     session) is already done it reads "Mark Not Done" with no checkmark,
+     and tapping it marks the deck not done; the label is kept in sync by
+     updateMarkDoneBtn().
+     ----------------------------------------------------------------
+     Version 1.26, SOC: No page zoom, "Active deck:" label, Settings order.
      (1) Pinch-to-zoom and double-tap zoom of the page are turned off: the
      viewport tag adds maximum-scale=1 and user-scalable=no; because iOS
      Safari ignores those, a document-level script also cancels Safari's
@@ -1454,6 +1474,7 @@ body.dragging-active {
       <button onclick="markDone()" id="markDoneMenuBtn">Mark Done ✔</button>
       <button onclick="restartDeck()" id="restartDeckMenuBtn">Restart Deck</button>
       <button onclick="toggleMode()" id="shuffleMenuBtn">Shuffle: <span id="shuffleModeStatus">–</span></button>
+      <button onclick="toggleInvert()" id="invertMenuBtn">Invert Q/A: <span id="invertStatus">–</span></button>
       <button onclick="toggleMultiSelect()">Select: <span id="multiSelectStatus">OFF</span></button>
 
       <p class="deck-context-label" id="multiSelectCount">0 selected</p>
@@ -1692,7 +1713,7 @@ body.dragging-active {
   <button id="showBtn" onclick="handleShow()">Show Question</button>
   <button id="correctBtn" onclick="grade(true)">Correct</button>
   <button id="incorrectBtn" onclick="grade(false)">Incorrect</button>
-  <button id="markDoneBtn" onclick="markDeckDone()" style="display:none; background:#2e7d32;">Mark Done ✔</button>
+  <button id="markDoneBtn" onclick="markDeckDone()" style="display:none; background:#2e7d32; color:white;">Mark Done ✔</button>
 </div>
 
 <script>
@@ -3014,6 +3035,46 @@ function cardImgHtml(src) {
 function cardFaceHtml(text, imgSrc) {
   return '<div class="inner">' + nl2br(text) + '</div>' + cardImgHtml(imgSrc);
 }
+
+// Invert Q/A (v1.27): per-deck flag (deck.invert). When on, the card's
+// answer side is shown first and the question is the side revealed.
+function isDeckInverted(deckName) {
+  const deck = deckName && data.decks[deckName];
+  return !!(deck && deck.invert);
+}
+// The two sides of a card in display order: "front" is shown first,
+// "back" is revealed. Swapped when the card's deck is inverted.
+function cardFaces(deckName, card) {
+  const q = { text: card.q, img: cardQuestionImg(card) };
+  const a = { text: card.a, img: cardAnswerImg(card) };
+  return isDeckInverted(deckName)
+    ? { front: a, back: q, backLabel: "Question" }
+    : { front: q, back: a, backLabel: "Answer" };
+}
+// Deck whose card is on screen right now (single or multi-deck study).
+function activeCardDeck() {
+  if (inMultiStudy) {
+    const ref = multiQueue && multiQueue[multiIndex];
+    return ref ? ref.deck : null;
+  }
+  return currentDeck;
+}
+// Label of the button that reveals a card's hidden side.
+function revealLabel() {
+  return isDeckInverted(activeCardDeck()) ? "Show Question" : "Show Answer";
+}
+// Single-deck start screen: the prompt plus the deck's best time, if any.
+function deckStartHtml(deckName) {
+  const startLabel = isDeckInverted(deckName) ? "Show Answer" : "Show Question";
+  let html = '<div><div>Tap “' + startLabel + '” to begin</div>';
+  const deck = data.decks[deckName];
+  const times = deck && deck.stats && Array.isArray(deck.stats.completionTimes) ? deck.stats.completionTimes : [];
+  if (times.length > 0) {
+    html += '<div style="font-size:15px; color:var(--muted-text); margin-top:16px;">Best time: <strong style="color:var(--text);">' +
+      formatDuration(Math.min(...times)) + '</strong></div>';
+  }
+  return html + '</div>';
+}
 function shuffle(arr) {
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -3054,7 +3115,7 @@ function handleBackOrFlip() {
     if (multiShowingAnswer || correctBtn.style.display !== "none") {
       showMultiQuestion();
       showBtn.style.display = "block";
-      showBtn.innerText = "Show Answer";
+      showBtn.innerText = revealLabel();
       correctBtn.style.display = "none";
       incorrectBtn.style.display = "none";
       multiShowingAnswer = false;
@@ -3065,7 +3126,7 @@ function handleBackOrFlip() {
       multiIndex--;
       showMultiQuestion();
       showBtn.style.display = "block";
-      showBtn.innerText = "Show Answer";
+      showBtn.innerText = revealLabel();
       correctBtn.style.display = "none";
       incorrectBtn.style.display = "none";
       multiShowingAnswer = false;
@@ -3089,7 +3150,7 @@ function handleBackOrFlip() {
     // Flip back to question (most common case)
     showQuestion();
     showBtn.style.display = "block";
-    showBtn.innerText = "Show Answer";
+    showBtn.innerText = revealLabel();
     correctBtn.style.display = "none";
     incorrectBtn.style.display = "none";
     showingAnswer = false;
@@ -3101,7 +3162,7 @@ function handleBackOrFlip() {
     sessionIndex--;
     showQuestion();
     showBtn.style.display = "block";
-    showBtn.innerText = "Show Answer";
+    showBtn.innerText = revealLabel();
     correctBtn.style.display = "none";
     incorrectBtn.style.display = "none";
     showingAnswer = false;
@@ -3362,6 +3423,7 @@ function updateMultiSelectUI() {
   } else {
     updateShuffleStatus();
   }
+  updateInvertStatus();
 }
 
 // Names of the selected decks, in their current display order — used so a
@@ -3879,6 +3941,7 @@ function toggleDeckDone() {
   data.decks[currentDeck].done = !data.decks[currentDeck].done;
   save();
   renderDecks();
+  updateMarkDoneBtn();
   return data.decks[currentDeck].done;
 }
 
@@ -3888,6 +3951,7 @@ function markDone(){
     selectedDecks.forEach(n => { if (data.decks[n]) data.decks[n].done = anyNotDone; });
     save();
     renderDecks();
+    updateMarkDoneBtn();
     return;
   }
   toggleDeckDone();
@@ -3895,8 +3959,23 @@ function markDone(){
 
 // Also used by the bottom-bar "Mark Done" button shown on deck-complete,
 // which needs to mark ALL decks in an active multi-study session done.
+function markDoneTargets() {
+  return inMultiStudy && multiStudyDecks ? multiStudyDecks : (currentDeck ? [currentDeck] : []);
+}
+
+// v1.27: the bottom-bar button reads "Mark Not Done" (no checkmark) when
+// every target deck is already done, otherwise "Mark Done ✔".
+let markDoneFlashTimer = null;
+function updateMarkDoneBtn() {
+  if (markDoneFlashTimer) { clearTimeout(markDoneFlashTimer); markDoneFlashTimer = null; }
+  const targets = markDoneTargets().filter(n => data.decks[n]);
+  const allDone = targets.length > 0 && targets.every(n => data.decks[n].done);
+  markDoneBtn.innerText = allDone ? "Mark Not Done" : "Mark Done ✔";
+  markDoneBtn.style.opacity = "1";
+}
+
 function markDeckDone() {
-  const targets = inMultiStudy && multiStudyDecks ? multiStudyDecks : (currentDeck ? [currentDeck] : []);
+  const targets = markDoneTargets();
   if (targets.length === 0) return;
 
   const anyNotDone = targets.some(n => data.decks[n] && !data.decks[n].done);
@@ -3904,18 +3983,13 @@ function markDeckDone() {
   save();
   renderDecks();
 
+  updateMarkDoneBtn();
   if (anyNotDone) {
+    // Brief confirmation, then settle on "Mark Not Done".
     markDoneBtn.innerText = "Done! ✔";
     markDoneBtn.style.opacity = "0.7";
-  } else {
-    markDoneBtn.innerText = "Mark Done ✔";
-    markDoneBtn.style.opacity = "1";
+    markDoneFlashTimer = setTimeout(updateMarkDoneBtn, 2000);
   }
-
-  setTimeout(() => {
-    markDoneBtn.innerText = "Mark Done ✔";
-    markDoneBtn.style.opacity = "1";
-  }, 2000);
 }
 
 function toggleMode(){
@@ -3953,6 +4027,40 @@ function updateShuffleStatus() {
     return;
   }
   el.textContent = data.decks[currentDeck].mode === "shuffle" ? "ON" : "OFF";
+}
+
+// Decks the Invert Q/A button acts on: the selected decks in Select mode,
+// otherwise the current deck.
+function invertTargets() {
+  if (multiSelectMode && selectedDecks.size > 0) return Array.from(selectedDecks).filter(n => data.decks[n]);
+  return currentDeck && data.decks[currentDeck] ? [currentDeck] : [];
+}
+
+function toggleInvert() {
+  const targets = invertTargets();
+  if (targets.length === 0) return;
+  const turnOn = targets.some(n => !data.decks[n].invert);
+  targets.forEach(n => { data.decks[n].invert = turnOn; });
+  save();
+  updateInvertStatus();
+
+  // Redraw the card on screen so the change shows right away.
+  if (inMultiStudy) {
+    if (!multiStudyDecks || !multiStudyDecks.some(n => targets.includes(n))) return;
+    if (multiFirstShow || multiIndex >= multiQueue.length) return;
+    if (multiShowingAnswer && !showBothMode) showMultiAnswer(); else showMultiQuestion();
+  } else if (currentDeck && targets.includes(currentDeck)) {
+    if (sessionIndex < sessionQueue.length || firstShow) restoreCardDisplay();
+  }
+}
+
+function updateInvertStatus() {
+  const el = document.getElementById("invertStatus");
+  if (!el) return;
+  const targets = invertTargets();
+  if (targets.length === 0) { el.textContent = "–"; return; }
+  const on = targets.filter(n => data.decks[n].invert).length;
+  el.textContent = on === 0 ? "OFF" : (on === targets.length ? "ON" : "MIXED");
 }
 
 const INPUT_MODES = ["off", "text", "draw"];
@@ -4112,6 +4220,7 @@ function updateContextLabels() {
   if (addLabel) addLabel.textContent = label;
   if (editLabel) editLabel.textContent = label;
   updateShuffleStatus();
+  updateInvertStatus();
   updateAddEditAvailability();
   renderAnalysisSection();
 }
@@ -4193,8 +4302,7 @@ function startSession(resumeIfAvailable = true) {
     timerAccumulatedMs = 0;
   }
 
-  markDoneBtn.innerText = "Mark Done ✔";
-  markDoneBtn.style.opacity = "1";
+  updateMarkDoneBtn();
 
   userAnswerArea.style.display = "none";
   drawBoxContainer.style.display = "none";
@@ -4214,13 +4322,13 @@ function startSession(resumeIfAvailable = true) {
 // resuming a saved position, so the two paths share one rendering path.
 function restoreCardDisplay() {
   if (firstShow) {
-    showBtn.innerText = "Show Question";
+    showBtn.innerText = isDeckInverted(currentDeck) ? "Show Answer" : "Show Question";
     showBtn.onclick = handleShow;
     showBtn.style.display = "block";
     correctBtn.style.display = "none";
     incorrectBtn.style.display = "none";
     markDoneBtn.style.display = "none";
-    cardEl.innerText = 'Tap “Show Question” to begin';
+    cardEl.innerHTML = deckStartHtml(currentDeck);
     return;
   }
 
@@ -4234,6 +4342,7 @@ function restoreCardDisplay() {
     showBtn.style.display = "block";
     correctBtn.style.display = "none";
     incorrectBtn.style.display = "none";
+    updateMarkDoneBtn();
     markDoneBtn.style.display = "block";
     return;
   }
@@ -4314,6 +4423,7 @@ function showQuestion() {
     return;
   }
   const card = resolved.card;
+  const faces = cardFaces(currentDeck, card);
   recordCardView(currentDeck, sessionIndex, card.id);
 
   if (showBothMode) {
@@ -4323,12 +4433,12 @@ function showQuestion() {
 
     const html =
       '<div class="inner">' +
-        '<div class="qa-question">' + nl2br(card.q) + '</div>' +
-        cardImgHtml(cardQuestionImg(card)) +
+        '<div class="qa-question">' + nl2br(faces.front.text) + '</div>' +
+        cardImgHtml(faces.front.img) +
         '<hr class="qa-divider">' +
-        '<div class="qa-answer-label">Answer</div>' +
-        '<div class="qa-answer">' + nl2br(card.a) + '</div>' +
-        cardImgHtml(cardAnswerImg(card)) +
+        '<div class="qa-answer-label">' + faces.backLabel + '</div>' +
+        '<div class="qa-answer">' + nl2br(faces.back.text) + '</div>' +
+        cardImgHtml(faces.back.img) +
       '</div>';
     cardEl.innerHTML = html;
 
@@ -4354,7 +4464,7 @@ function showQuestion() {
   // though some callers also redundantly set this themselves right after.
   showingAnswer = false;
 
-  cardEl.innerHTML = cardFaceHtml(card.q, cardQuestionImg(card));
+  cardEl.innerHTML = cardFaceHtml(faces.front.text, faces.front.img);
 
   // Show the matching input widget for the current User Input Mode. Each
   // new question always starts with a blank slate — the text box already
@@ -4377,7 +4487,7 @@ function showQuestion() {
   // the previous step left behind: after the OS kills a backgrounded app,
   // the reload restores straight into this function with the buttons in
   // their default (all visible) HTML state.
-  showBtn.innerText = "Show Answer";
+  showBtn.innerText = revealLabel();
   showBtn.onclick = handleShow;
   showBtn.style.display = "block";
   correctBtn.style.display = "none";
@@ -4405,7 +4515,8 @@ function showAnswer() {
     // The learner's free-text/drawn answer isn't auto-graded — just show
     // the correct answer above it (and leave their input/drawing visible
     // below) for self-comparison.
-    cardEl.innerHTML = cardFaceHtml(card.a, cardAnswerImg(card));
+    const back = cardFaces(currentDeck, card).back;
+    cardEl.innerHTML = cardFaceHtml(back.text, back.img);
 
     showBtn.style.display = "none";
     correctBtn.style.display = "block";
@@ -4417,7 +4528,8 @@ function showAnswer() {
   }
 
   // Normal mode (no user input)
-  cardEl.innerHTML = cardFaceHtml(card.a, cardAnswerImg(card));
+  const back = cardFaces(currentDeck, card).back;
+  cardEl.innerHTML = cardFaceHtml(back.text, back.img);
 
   showBtn.style.display = "none";
   correctBtn.style.display = "block";
@@ -4443,6 +4555,7 @@ function showDeckComplete() {
   correctBtn.style.display = "none";
   incorrectBtn.style.display = "none";
   showBtn.style.display = "block";
+  updateMarkDoneBtn();
   markDoneBtn.style.display = "block";
 
   // Clear out whatever the learner typed/drew on the final card instead of
@@ -4469,7 +4582,7 @@ function grade(correct) {
   correctBtn.style.display = "none";
   incorrectBtn.style.display = "none";
   showBtn.style.display = "block";
-  showBtn.innerText = "Show Answer";
+  showBtn.innerText = revealLabel();
 
   sessionIndex++;
 
@@ -4577,8 +4690,7 @@ function startMultiStudy(deckNames, shuffleTogether, resumeIfAvailable = true) {
     multiFirstShow = true;
   }
 
-  markDoneBtn.innerText = "Mark Done ✔";
-  markDoneBtn.style.opacity = "1";
+  updateMarkDoneBtn();
   userAnswerArea.style.display = "none";
   drawBoxContainer.style.display = "none";
   updateDrawingModeClass();
@@ -4612,6 +4724,7 @@ function restoreMultiCardDisplay() {
     showBtn.style.display = "block";
     correctBtn.style.display = "none";
     incorrectBtn.style.display = "none";
+    updateMarkDoneBtn();
     markDoneBtn.style.display = "block";
     return;
   }
@@ -4639,18 +4752,19 @@ function showMultiQuestion() {
     return;
   }
   const card = resolved.card;
+  const faces = cardFaces(ref.deck, card);
 
   if (showBothMode) {
     multiShowingAnswer = true;
 
     cardEl.innerHTML =
       '<div class="inner">' +
-        '<div class="qa-question">' + nl2br(card.q) + '</div>' +
-        cardImgHtml(cardQuestionImg(card)) +
+        '<div class="qa-question">' + nl2br(faces.front.text) + '</div>' +
+        cardImgHtml(faces.front.img) +
         '<hr class="qa-divider">' +
-        '<div class="qa-answer-label">Answer</div>' +
-        '<div class="qa-answer">' + nl2br(card.a) + '</div>' +
-        cardImgHtml(cardAnswerImg(card)) +
+        '<div class="qa-answer-label">' + faces.backLabel + '</div>' +
+        '<div class="qa-answer">' + nl2br(faces.back.text) + '</div>' +
+        cardImgHtml(faces.back.img) +
       '</div>';
 
     userAnswerArea.style.display = "none";
@@ -4671,7 +4785,7 @@ function showMultiQuestion() {
 
   multiShowingAnswer = false;
 
-  cardEl.innerHTML = cardFaceHtml(card.q, cardQuestionImg(card));
+  cardEl.innerHTML = cardFaceHtml(faces.front.text, faces.front.img);
 
   if (userInputMode === "text") {
     userAnswerArea.style.display = "block";
@@ -4687,7 +4801,7 @@ function showMultiQuestion() {
   }
 
   // Same explicit button state as showQuestion() (see note there).
-  showBtn.innerText = "Show Answer";
+  showBtn.innerText = revealLabel();
   showBtn.onclick = handleShow;
   showBtn.style.display = "block";
   correctBtn.style.display = "none";
@@ -4711,7 +4825,8 @@ function showMultiAnswer() {
   }
   const card = resolved.card;
 
-  cardEl.innerHTML = cardFaceHtml(card.a, cardAnswerImg(card));
+  const back = cardFaces(ref.deck, card).back;
+  cardEl.innerHTML = cardFaceHtml(back.text, back.img);
 
   showBtn.style.display = "none";
   correctBtn.style.display = "block";
@@ -4728,6 +4843,7 @@ function showMultiComplete() {
   correctBtn.style.display = "none";
   incorrectBtn.style.display = "none";
   showBtn.style.display = "block";
+  updateMarkDoneBtn();
   markDoneBtn.style.display = "block";
 
   // Clear out whatever the learner typed/drew on the final card instead of
@@ -4747,7 +4863,7 @@ function gradeMulti(correct) {
   correctBtn.style.display = "none";
   incorrectBtn.style.display = "none";
   showBtn.style.display = "block";
-  showBtn.innerText = "Show Answer";
+  showBtn.innerText = revealLabel();
 
   multiIndex++;
 
@@ -5980,7 +6096,7 @@ function confirmGoToCard() {
   }
 
   showBtn.style.display = "block";
-  showBtn.innerText = "Show Answer";
+  showBtn.innerText = revealLabel();
   showBtn.onclick = handleShow;
   correctBtn.style.display = "none";
   incorrectBtn.style.display = "none";
