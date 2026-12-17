@@ -1,4 +1,11 @@
 //service-worker.js Flashcard app
+//Version 1.27
+//SOC: Bumped CACHE version only (no logic changes here) so that
+//     index.html's changes (Best time on the deck start screen, the new
+//     Invert Q/A deck option, white "Mark Done" text and the "Mark Not
+//     Done" toggle) get picked up by clients on their next "Check for
+//     Update" or fresh install.
+//
 //Version 1.26
 //SOC: Bumped CACHE version only (no logic changes here) so that
 //     index.html's changes (page zoom turned off, "Active deck:" label,
@@ -38,7 +45,7 @@
 //     pictures, text above pictures, pinch-zoom/pan) get picked up by
 //     clients on their next "Check for Update" or fresh install.
 
-const CACHE = "study-cards-v1.26";
+const CACHE = "study-cards-v1.27";
 
 const CORE_ASSETS = [
   "./",
