@@ -1,5 +1,46 @@
 <!-- index.html Flashcard app-->
-<!-- Version 1.27, SOC: Best time on deck start, Invert Q/A, Mark Not Done.
+<!-- Version 1.28, SOC: Auto update check, full-screen pictures, Read Aloud.
+     (1) AUTOMATIC UPDATE CHECK: the app checks for a new version when it
+     launches, and again when it returns to the foreground after at least
+     a minute away (a home-screen app is often resumed, not relaunched);
+     at most once every 10 minutes, silently unless an update is found.
+     A found update shows "Updating to the latest version…" and the app
+     reloads onto it. The reload now waits (reloadWhenIdle()) while a
+     popup is open, a text box has focus or Read Aloud is playing; the
+     study position is saved first. Helpers: autoCheckForUpdate(),
+     showUpdateToast(), userIsBusy(). APP_VERSION was still "1.26"; it now
+     matches the release.
+     (2) FULL-SCREEN PICTURES: one tap on a card picture opens it
+     full-screen (#imgViewer) on black, fitted to the screen, with the same
+     pinch-zoom, one-finger pan and double-tap zoom as on the card. The tap
+     waits 300ms so a double-tap still zooms in place on the card. The ×
+     button, Escape, or a single tap while not zoomed in closes it. The
+     zoom/pan listeners moved into attachCardImgZoom(container), used for
+     both the card and the viewer; on-card zoom/pan is unchanged.
+     (3) READ ALOUD MODE: new Settings group "Read Aloud" with Read Aloud
+     Mode ON/OFF and − / + controls for "Wait after question" and "Wait
+     after answer" (0–60s, default 3s each) and "Speaking speed"
+     (0.5x–2.0x). When on, Show Answer / Correct / Incorrect and the
+     typing/drawing boxes are hidden and one button in the bottom bar
+     runs the deck: "▶ Read Aloud" starts, "❚❚ Pause" pauses, "▶ Resume"
+     re-reads the side on screen and carries on. Each card's question is
+     spoken (Web Speech API), then after the question wait the answer is
+     shown and spoken, then after the answer wait the next card comes up.
+     Waits start after reading ends. Cards aren't graded; the finished
+     deck screen keeps Restart and Mark Done. Works with multi-deck study,
+     Show Q&A Together and Invert Q/A (waits follow the real question and
+     answer sides). Back/Flip and Go to Card restart reading on the new
+     card. Reading pauses when the menu or a full-screen picture opens
+     (it resumes when the picture closes) and when the app goes to the
+     background; the screen is kept awake while reading where supported.
+     iOS: the first words are spoken straight from the tap, long text is
+     split into sentence-sized pieces, and a watchdog moves on if the
+     browser never reports the end of speech. Settings are saved under
+     flashcardsReadAloud / flashcardsReadAloudSettings.
+     (4) Added <meta charset="utf-8"> so symbols display correctly on any
+     server.
+     ----------------------------------------------------------------
+     Version 1.27, SOC: Best time on deck start, Invert Q/A, Mark Not Done.
      (1) A deck's start screen (Tap "Show Question" to begin) now also
      shows "Best time: m:ss" under the prompt when the deck has at least
      one recorded completion time (min of stats.completionTimes); with no
@@ -412,6 +453,7 @@
 <!DOCTYPE html>
 <html>
 <head>
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>FlashCards</title>
 <link rel="manifest" href="manifest.json">
@@ -709,6 +751,107 @@ img {
   will-change: transform;
   -webkit-user-drag: none;
 }
+/* Full-screen picture viewer (v1.28). The wrap and picture fill the
+   screen, with object-fit keeping the picture's shape, so a zoomed
+   picture can be panned across the whole screen. */
+.img-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 6000;
+  background: #000;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  touch-action: none;
+}
+.img-viewer.open { display: flex; }
+.img-viewer .img-viewer-wrap {
+  margin: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  border-radius: 0;
+  touch-action: none;
+  cursor: zoom-in;
+}
+.img-viewer .img-viewer-wrap.zoomed { cursor: grab; }
+.img-viewer .img-viewer-wrap img.card-img,
+body.drawing-mode .img-viewer .img-viewer-wrap img.card-img {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: contain;
+}
+.img-viewer .img-viewer-close {
+  position: absolute;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  right: 12px;
+  z-index: 1;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+}
+/* Pictures on the card can be tapped to open full-screen. */
+#card .card-img-wrap { cursor: zoom-in; }
+#card .card-img-wrap.zoomed { cursor: grab; }
+
+/* Small notice shown while an automatic update installs (v1.28). */
+.update-toast {
+  position: fixed;
+  left: 50%;
+  top: calc(64px + env(safe-area-inset-top, 0px));
+  transform: translateX(-50%);
+  background: rgba(30, 30, 30, 0.92);
+  color: #fff;
+  padding: 10px 16px;
+  border-radius: 10px;
+  font-size: 15px;
+  z-index: 7000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s;
+}
+.update-toast.show { opacity: 1; }
+
+/* Read Aloud mode (v1.28): no Show Answer / Correct / Incorrect and no
+   typing or drawing; the Pause/Resume button runs the cards instead.
+   The finished-deck screen keeps its Restart and Mark Done buttons. */
+#readAloudBtn { background: #1565c0; color: white; font-weight: 600; }
+body.read-aloud-mode:not(.ra-complete) #showBtn,
+body.read-aloud-mode #correctBtn,
+body.read-aloud-mode #incorrectBtn,
+body.read-aloud-mode #userAnswerArea,
+body.read-aloud-mode #drawBoxContainer {
+  display: none !important;
+}
+
+/* Settings rows with − value + controls (Read Aloud waits and speed). */
+.stepper-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+.stepper-row .stepper-label {
+  flex: 1;
+  font-size: 16px;
+}
+.stepper-row .stepper-btn {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
+  margin: 0;
+  font-size: 22px;
+  line-height: 1;
+}
+.stepper-row .stepper-value {
+  min-width: 48px;
+  text-align: center;
+  font-weight: 600;
+}
+
 /* Leave room for the drawing canvas below the card in Draw mode. */
 body.drawing-mode .card-img-wrap img.card-img {
   max-height: 30vh;
@@ -1559,6 +1702,27 @@ body.dragging-active {
       <button onclick="toggleRepeatIncorrect()">Repeat Incorrect Cards: <span id="repeatIncorrectStatus">ON</span></button>
       <button onclick="toggleTheme()">Theme: <span id="themeModeStatus">Dark</span></button>
 
+      <h4>Read Aloud</h4>
+      <button onclick="toggleReadAloudMode()">Read Aloud Mode: <span id="readAloudStatus">OFF</span></button>
+      <div class="stepper-row">
+        <span class="stepper-label">Wait after question</span>
+        <button class="stepper-btn" onclick="adjustReadAloudSetting('qDelay', -1)" aria-label="Shorter wait after question">−</button>
+        <span class="stepper-value" id="raQDelayValue">3s</span>
+        <button class="stepper-btn" onclick="adjustReadAloudSetting('qDelay', 1)" aria-label="Longer wait after question">+</button>
+      </div>
+      <div class="stepper-row">
+        <span class="stepper-label">Wait after answer</span>
+        <button class="stepper-btn" onclick="adjustReadAloudSetting('aDelay', -1)" aria-label="Shorter wait after answer">−</button>
+        <span class="stepper-value" id="raADelayValue">3s</span>
+        <button class="stepper-btn" onclick="adjustReadAloudSetting('aDelay', 1)" aria-label="Longer wait after answer">+</button>
+      </div>
+      <div class="stepper-row">
+        <span class="stepper-label">Speaking speed</span>
+        <button class="stepper-btn" onclick="adjustReadAloudSetting('rate', -1)" aria-label="Slower speech">−</button>
+        <span class="stepper-value" id="raRateValue">1.0x</span>
+        <button class="stepper-btn" onclick="adjustReadAloudSetting('rate', 1)" aria-label="Faster speech">+</button>
+      </div>
+
       <h4>App Info</h4>
       <p id="appVersionLabel" style="color:#aaa; font-size:14px; margin:8px 0;">Version</p>
       <button id="checkUpdateBtn" onclick="checkForUpdate()">Check for Update</button>
@@ -1662,10 +1826,10 @@ body.dragging-active {
     <h3>Go to Card</h3>
     <p>Enter a card number (1–<span id="goToCardMax">0</span>):</p>
     <input type="number" id="goToCardInput" inputmode="numeric" min="1"
-           onkeydown="if(event.key==='Enter'){confirmGoToCard();}">
+           onkeydown="if(event.key==='Enter'){readAloudAround(confirmGoToCard);}">
     <div class="modal-buttons">
       <button style="background:#555; color:white;" onclick="closeGoToCardModal()">Cancel</button>
-      <button style="background:#1e8e3e; color:white;" onclick="confirmGoToCard()">Go</button>
+      <button style="background:#1e8e3e; color:white;" onclick="readAloudAround(confirmGoToCard)">Go</button>
     </div>
   </div>
 </div>
@@ -1684,7 +1848,7 @@ body.dragging-active {
 
   <div id="cardCounter" class="card-counter" onclick="openGoToCardModal()">– / –</div>
 
-  <button class="top-icon-btn" id="backFlipBtn" onclick="handleBackOrFlip()" aria-label="Go back or flip card">←</button>
+  <button class="top-icon-btn" id="backFlipBtn" onclick="readAloudAround(handleBackOrFlip)" aria-label="Go back or flip card">←</button>
 </div>
 
 <div id="autoCloseMessage">Auto-close paused for 30 seconds</div>
@@ -1709,10 +1873,20 @@ body.dragging-active {
 
 <div id="drawDebugPanel" style="display:none; position:fixed; left:8px; right:8px; bottom:calc(84px + env(safe-area-inset-bottom, 0px)); max-height:150px; overflow-y:auto; background:rgba(0,0,0,0.88); color:#8bc34a; font-family:monospace; font-size:11px; line-height:1.4; padding:8px; border-radius:8px; z-index:2500; text-align:left; white-space:pre-wrap; pointer-events:none;"></div>
 
+<!-- Full-screen picture viewer (v1.28): tapping a card picture opens it
+     here, with the same pinch-zoom / pan / double-tap as on the card. -->
+<div id="imgViewer" class="img-viewer" role="dialog" aria-modal="true" aria-label="Picture">
+  <div class="card-img-wrap img-viewer-wrap"><img class="card-img" id="imgViewerImg" alt="" draggable="false"></div>
+  <button class="top-icon-btn img-viewer-close" onclick="closeImgViewer()" aria-label="Close picture">×</button>
+</div>
+
+<div id="updateToast" class="update-toast" role="status" aria-live="polite"></div>
+
 <div class="bottom-bar">
   <button id="showBtn" onclick="handleShow()">Show Question</button>
   <button id="correctBtn" onclick="grade(true)">Correct</button>
   <button id="incorrectBtn" onclick="grade(false)">Incorrect</button>
+  <button id="readAloudBtn" onclick="readAloudButton()" style="display:none;">▶ Read Aloud</button>
   <button id="markDoneBtn" onclick="markDeckDone()" style="display:none; background:#2e7d32; color:white;">Mark Done ✔</button>
 </div>
 
@@ -2126,7 +2300,7 @@ let lastDragOverEl = null;
 
 // Single source of truth for the version shown in the menu. Keep this in
 // step with the CACHE name in service-worker.js when releasing an update.
-const APP_VERSION = "1.26";
+const APP_VERSION = "1.28";
 let reloadingForUpdate = false; // guards against reloading more than once
 
 // Cache frequently-used DOM lookups once instead of re-querying on every call.
@@ -3084,6 +3258,8 @@ function shuffle(arr) {
 }
 
 function toggleMenu() {
+  // Reading aloud pauses while the menu is open (v1.28).
+  if (!sidebarEl.classList.contains("open")) readAloudPause();
   sidebarEl.classList.toggle("open");
 }
 
@@ -5604,7 +5780,8 @@ function toggleCardImgZoom(wrap, clientX, clientY) {
 
 function cardImgTouchStart(e) {
   const wrap = e.target.closest && e.target.closest(".card-img-wrap");
-  if (!wrap || !cardEl.contains(wrap)) return;
+  if (!wrap) return;
+  lastCardImgTouchTime = Date.now();
   const st = getCardImgState(wrap);
   const r = wrap.getBoundingClientRect();
   const t = e.touches;
@@ -5667,10 +5844,15 @@ function cardImgTouchEnd(e) {
       if (last.wrap === g.wrap && now - last.time < 300 &&
           Math.hypot(ct.clientX - last.x, ct.clientY - last.y) < 30) {
         e.preventDefault(); // also stops Safari's own double-tap zoom
+        cancelPendingImgOpen();
         toggleCardImgZoom(g.wrap, ct.clientX, ct.clientY);
         cardImgLastTap = { time: 0, x: 0, y: 0, wrap: null };
       } else {
         cardImgLastTap = { time: now, x: ct.clientX, y: ct.clientY, wrap: g.wrap };
+        // A single tap on a card picture opens it full-screen, once it's
+        // clear the tap isn't the first half of a double-tap.
+        if (cardEl.contains(g.wrap)) scheduleImgOpen(g.wrap);
+        else if (g.wrap === imgViewerWrap) scheduleImgViewerClose();
       }
     }
     cardImgGesture = null;
@@ -5684,48 +5866,145 @@ function cardImgTouchEnd(e) {
   }
 }
 
-cardEl.addEventListener("touchstart", cardImgTouchStart, { passive: false });
-cardEl.addEventListener("touchmove", cardImgTouchMove, { passive: false });
-cardEl.addEventListener("touchend", cardImgTouchEnd, { passive: false });
-cardEl.addEventListener("touchcancel", cardImgTouchEnd, { passive: false });
-// iOS Safari's proprietary pinch events: stop the page zooming instead.
-["gesturestart", "gesturechange"].forEach(type => {
-  cardEl.addEventListener(type, e => {
-    if (e.target.closest && e.target.closest(".card-img-wrap")) e.preventDefault();
+// Zoom/pan listeners, delegated on a container whose pictures can zoom:
+// the card, and (v1.28) the full-screen viewer.
+function attachCardImgZoom(container) {
+  container.addEventListener("touchstart", cardImgTouchStart, { passive: false });
+  container.addEventListener("touchmove", cardImgTouchMove, { passive: false });
+  container.addEventListener("touchend", cardImgTouchEnd, { passive: false });
+  container.addEventListener("touchcancel", cardImgTouchEnd, { passive: false });
+  // iOS Safari's proprietary pinch events: stop the page zooming instead.
+  ["gesturestart", "gesturechange"].forEach(type => {
+    container.addEventListener(type, e => {
+      if (e.target.closest && e.target.closest(".card-img-wrap")) e.preventDefault();
+    }, { passive: false });
+  });
+
+  // Mouse / trackpad.
+  container.addEventListener("wheel", e => {
+    const wrap = e.target.closest && e.target.closest(".card-img-wrap");
+    if (!wrap || !e.ctrlKey) return; // plain wheel keeps scrolling the page
+    e.preventDefault();
+    const st = getCardImgState(wrap);
+    const r = wrap.getBoundingClientRect();
+    zoomCardImgAt(wrap, st, st.s * Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
   }, { passive: false });
+  container.addEventListener("dblclick", e => {
+    const wrap = e.target.closest && e.target.closest(".card-img-wrap");
+    if (!wrap) return;
+    cancelPendingImgOpen();
+    toggleCardImgZoom(wrap, e.clientX, e.clientY);
+  });
+  container.addEventListener("pointerdown", e => {
+    if (e.pointerType !== "mouse") return; // touch is handled above
+    const wrap = e.target.closest && e.target.closest(".card-img-wrap");
+    if (!wrap) return;
+    cardImgMouseDown = { x: e.clientX, y: e.clientY };
+    const st = getCardImgState(wrap);
+    if (st.s <= 1) return;
+    e.preventDefault();
+    const x0 = e.clientX, y0 = e.clientY, tx0 = st.tx, ty0 = st.ty;
+    const move = ev => { st.tx = tx0 + ev.clientX - x0; st.ty = ty0 + ev.clientY - y0; applyCardImgTransform(wrap, st); };
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  });
+}
+
+// ---------------------------------------------------------------------
+// Full-screen picture viewer (v1.28). One tap on a card picture opens it
+// full-screen (after a 300ms wait, so a double-tap still zooms in place
+// instead); there it has the same pinch-zoom, pan and double-tap zoom.
+// The × button, Escape, or a single tap while the picture isn't zoomed
+// closes it.
+// Read Aloud pauses while the viewer is open and carries on after.
+// ---------------------------------------------------------------------
+const imgViewerEl = document.getElementById("imgViewer");
+const imgViewerImg = document.getElementById("imgViewerImg");
+const imgViewerWrap = imgViewerEl.querySelector(".img-viewer-wrap");
+let pendingImgOpenTimer = null;
+let lastCardImgTouchTime = 0;
+let cardImgMouseDown = null;
+let imgViewerResumeReading = false;
+
+function scheduleImgOpen(wrap) {
+  cancelPendingImgOpen();
+  pendingImgOpenTimer = setTimeout(() => {
+    pendingImgOpenTimer = null;
+    const img = wrap.querySelector("img");
+    if (img && cardEl.contains(wrap)) openImgViewer(img.currentSrc || img.src);
+  }, 300);
+}
+
+function cancelPendingImgOpen() {
+  if (pendingImgOpenTimer) { clearTimeout(pendingImgOpenTimer); pendingImgOpenTimer = null; }
+}
+
+function openImgViewer(src) {
+  if (!src) return; // picture still loading
+  imgViewerImg.src = src;
+  const st = getCardImgState(imgViewerWrap);
+  st.s = 1;
+  applyCardImgTransform(imgViewerWrap, st);
+  imgViewerResumeReading = readAloud.state === "playing";
+  if (imgViewerResumeReading) readAloudPause();
+  imgViewerEl.classList.add("open");
+}
+
+function closeImgViewer() {
+  if (!imgViewerEl.classList.contains("open")) return;
+  imgViewerEl.classList.remove("open");
+  imgViewerImg.removeAttribute("src");
+  if (imgViewerResumeReading) {
+    imgViewerResumeReading = false;
+    readAloudResume();
+  }
+}
+
+// A single tap in the viewer (not half of a double-tap, and not while
+// zoomed in, when taps are usually the start of a pan) closes it.
+function scheduleImgViewerClose() {
+  cancelPendingImgOpen();
+  pendingImgOpenTimer = setTimeout(() => {
+    pendingImgOpenTimer = null;
+    if (getCardImgState(imgViewerWrap).s <= 1) closeImgViewer();
+  }, 300);
+}
+
+imgViewerEl.addEventListener("click", e => {
+  if (e.target.closest(".img-viewer-close")) return;
+  if (Date.now() - lastCardImgTouchTime < 1000) return; // touch handled already
+  const down = cardImgMouseDown;
+  cardImgMouseDown = null;
+  if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
+  if (e.detail > 1) return;
+  scheduleImgViewerClose();
 });
 
-// Mouse / trackpad.
-cardEl.addEventListener("wheel", e => {
-  const wrap = e.target.closest && e.target.closest(".card-img-wrap");
-  if (!wrap || !e.ctrlKey) return; // plain wheel keeps scrolling the page
-  e.preventDefault();
-  const st = getCardImgState(wrap);
-  const r = wrap.getBoundingClientRect();
-  zoomCardImgAt(wrap, st, st.s * Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
-}, { passive: false });
-cardEl.addEventListener("dblclick", e => {
-  const wrap = e.target.closest && e.target.closest(".card-img-wrap");
-  if (wrap) toggleCardImgZoom(wrap, e.clientX, e.clientY);
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") closeImgViewer();
 });
-cardEl.addEventListener("pointerdown", e => {
-  if (e.pointerType !== "mouse") return; // touch is handled above
+
+// Mouse click on a card picture opens the viewer too (touch taps are
+// handled in cardImgTouchEnd; the click that follows them is ignored).
+cardEl.addEventListener("click", e => {
   const wrap = e.target.closest && e.target.closest(".card-img-wrap");
   if (!wrap) return;
-  const st = getCardImgState(wrap);
-  if (st.s <= 1) return;
-  e.preventDefault();
-  const x0 = e.clientX, y0 = e.clientY, tx0 = st.tx, ty0 = st.ty;
-  const move = ev => { st.tx = tx0 + ev.clientX - x0; st.ty = ty0 + ev.clientY - y0; applyCardImgTransform(wrap, st); };
-  const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
-  window.addEventListener("pointermove", move);
-  window.addEventListener("pointerup", up);
+  if (Date.now() - lastCardImgTouchTime < 1000) return;
+  const down = cardImgMouseDown;
+  cardImgMouseDown = null;
+  if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return; // was a drag
+  if (e.detail > 1) return; // second click of a double-click
+  scheduleImgOpen(wrap);
 });
+
+attachCardImgZoom(cardEl);
+attachCardImgZoom(imgViewerEl);
 
 // A rotation/resize changes the picture's box, so drop back to 1x rather
 // than leave a now-invalid pan offset.
 window.addEventListener("resize", () => {
-  cardEl.querySelectorAll(".card-img-wrap").forEach(wrap => {
+  document.querySelectorAll(".card-img-wrap").forEach(wrap => {
     const st = getCardImgState(wrap);
     st.s = 1;
     applyCardImgTransform(wrap, st);
@@ -6227,12 +6506,413 @@ function checkForUpdate() {
   });
 }
 
+// ---------------------------------------------------------------------
+// Read Aloud mode (v1.28). With "Read Aloud Mode" on in Settings, the
+// bottom bar's Show Answer / Correct / Incorrect buttons (and the typing /
+// drawing boxes) are hidden and a single button runs the deck instead:
+// "▶ Read Aloud" starts, "❚❚ Pause" stops, "▶ Resume" carries on.
+// Each card's question is read with the Web Speech API (speechSynthesis),
+// then after the "Wait after question" time the answer is shown and read,
+// then after the "Wait after answer" time the next card comes up. The
+// waits start once reading finishes, so long text is never cut off.
+// Cards aren't graded in this mode (they advance like Show Q&A Together's
+// Next). Pausing stops speech; Resume re-reads the side on screen.
+//
+// iOS Safari only allows speech that a tap started, so the first words are
+// always spoken straight from the Read Aloud / Resume tap. Long text is
+// spoken in sentence-sized pieces (Chrome stops long utterances after
+// ~15s), the current utterance is kept referenced (Safari can skip onend
+// for one that's been garbage-collected), and a watchdog moves on if the
+// browser never reports the end of an utterance. Opening the menu or a
+// full-screen picture, or leaving the app, pauses reading.
+// ---------------------------------------------------------------------
+const RA_DELAY_STEPS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 30, 45, 60];
+const RA_RATE_MIN = 0.5;
+const RA_RATE_MAX = 2.0;
+const readAloudBtn = document.getElementById("readAloudBtn");
+const speechSupported = "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined";
+
+const readAloud = {
+  enabled: false,
+  qDelay: 3,          // seconds to wait after the question has been read
+  aDelay: 3,          // seconds to wait after the answer has been read
+  rate: 1.0,          // speaking speed
+  state: "idle",      // "idle" | "playing" | "paused"
+  bothPhase: "front", // which half of a Show Q&A Together card is being read
+  token: 0,           // bumped on every stop, so late callbacks are ignored
+  timer: null,
+  watchdog: null,
+  utterance: null,
+  speakStarted: 0,
+  finishCurrent: null,
+  wakeLock: null
+};
+
+(function loadReadAloudSettings() {
+  try {
+    readAloud.enabled = localStorage.getItem("flashcardsReadAloud") === "true";
+    const saved = JSON.parse(localStorage.getItem("flashcardsReadAloudSettings") || "null");
+    if (saved && typeof saved === "object") {
+      if (RA_DELAY_STEPS.includes(saved.qDelay)) readAloud.qDelay = saved.qDelay;
+      if (RA_DELAY_STEPS.includes(saved.aDelay)) readAloud.aDelay = saved.aDelay;
+      if (typeof saved.rate === "number" && saved.rate >= RA_RATE_MIN && saved.rate <= RA_RATE_MAX) {
+        readAloud.rate = Math.round(saved.rate * 10) / 10;
+      }
+    }
+  } catch (e) { /* defaults */ }
+})();
+
+function saveReadAloudSettings() {
+  try {
+    localStorage.setItem("flashcardsReadAloud", readAloud.enabled ? "true" : "false");
+    localStorage.setItem("flashcardsReadAloudSettings", JSON.stringify({
+      qDelay: readAloud.qDelay, aDelay: readAloud.aDelay, rate: readAloud.rate
+    }));
+  } catch (e) { /* best effort — preference just won't persist */ }
+}
+
+function updateReadAloudSettingsUI() {
+  const status = document.getElementById("readAloudStatus");
+  if (status) status.textContent = readAloud.enabled ? "ON" : "OFF";
+  const q = document.getElementById("raQDelayValue");
+  if (q) q.textContent = readAloud.qDelay + "s";
+  const a = document.getElementById("raADelayValue");
+  if (a) a.textContent = readAloud.aDelay + "s";
+  const r = document.getElementById("raRateValue");
+  if (r) r.textContent = readAloud.rate.toFixed(1) + "x";
+}
+
+function toggleReadAloudMode() {
+  readAloud.enabled = !readAloud.enabled;
+  if (!readAloud.enabled) readAloudStop();
+  saveReadAloudSettings();
+  updateReadAloudSettingsUI();
+  readAloudSyncUI();
+  if (readAloud.enabled && !speechSupported) {
+    alert("This browser can't read text aloud, so Read Aloud Mode will only advance the cards automatically.");
+  }
+}
+
+// dir is -1 or +1. Delays step through RA_DELAY_STEPS; speed moves by 0.1x.
+function adjustReadAloudSetting(key, dir) {
+  if (key === "rate") {
+    const next = Math.round((readAloud.rate + dir * 0.1) * 10) / 10;
+    readAloud.rate = Math.min(RA_RATE_MAX, Math.max(RA_RATE_MIN, next));
+  } else if (key === "qDelay" || key === "aDelay") {
+    let i = RA_DELAY_STEPS.indexOf(readAloud[key]);
+    if (i < 0) i = 3;
+    i = Math.min(RA_DELAY_STEPS.length - 1, Math.max(0, i + dir));
+    readAloud[key] = RA_DELAY_STEPS[i];
+  }
+  saveReadAloudSettings();
+  updateReadAloudSettingsUI();
+}
+
+// --- Study-state helpers (single-deck and multi-deck study) ---
+function raStudyActive() {
+  return inMultiStudy || !!(currentDeck && data.decks[currentDeck]);
+}
+function raAtStart() {
+  return inMultiStudy ? multiFirstShow : firstShow;
+}
+function raAtComplete() {
+  if (inMultiStudy) return !multiFirstShow && multiIndex >= multiQueue.length;
+  return !firstShow && sessionQueue.length > 0 && sessionIndex >= sessionQueue.length;
+}
+function raShowingBack() {
+  return inMultiStudy ? multiShowingAnswer : showingAnswer;
+}
+// The card on screen as { faces, deck }, or null if there isn't one.
+function raCurrentCard() {
+  let deckName, resolved;
+  if (inMultiStudy) {
+    const ref = multiQueue[multiIndex];
+    if (!ref) return null;
+    deckName = ref.deck;
+    resolved = resolveCardRef(ref.deck, ref.idx);
+  } else {
+    if (!currentDeck || sessionIndex >= sessionQueue.length) return null;
+    deckName = currentDeck;
+    resolved = resolveCardRef(currentDeck, sessionQueue[sessionIndex]);
+  }
+  if (!resolved) return null;
+  return { faces: cardFaces(deckName, resolved.card), deck: deckName };
+}
+
+// --- Speech ---
+// Splits text into sentence-sized pieces of at most ~200 characters.
+function raChunks(text) {
+  const MAX = 200;
+  const sentences = text.match(/[^.!?;:]+[.!?;:]*\s*|[.!?;:]+\s*/g) || [text];
+  const out = [];
+  let cur = "";
+  const push = () => { if (cur.trim()) out.push(cur.trim()); cur = ""; };
+  sentences.forEach(sentence => {
+    if (sentence.length > MAX) {
+      push();
+      sentence.split(/\s+/).forEach(word => {
+        if ((cur + " " + word).length > MAX) push();
+        cur += (cur ? " " : "") + word;
+      });
+      push();
+      return;
+    }
+    if ((cur + sentence).length > MAX) push();
+    cur += sentence;
+  });
+  push();
+  return out;
+}
+
+function raStopWatchdog() {
+  if (readAloud.watchdog) { clearInterval(readAloud.watchdog); readAloud.watchdog = null; }
+}
+
+// Speaks text, then calls done() — unless reading was stopped or paused
+// meanwhile (token changed). Empty text or no speech support: done() now.
+function raSpeak(text, token, done) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (!speechSupported || !clean) { done(); return; }
+  const chunks = raChunks(clean);
+  let i = 0;
+  const next = () => {
+    if (token !== readAloud.token) return;
+    if (i >= chunks.length) {
+      raStopWatchdog();
+      readAloud.finishCurrent = null;
+      done();
+      return;
+    }
+    const u = new SpeechSynthesisUtterance(chunks[i++]);
+    u.rate = readAloud.rate;
+    let finished = false;
+    const finish = () => { if (finished) return; finished = true; next(); };
+    u.onend = finish;
+    u.onerror = finish;
+    readAloud.utterance = u; // keep a reference (see note above)
+    readAloud.finishCurrent = finish;
+    readAloud.speakStarted = Date.now();
+    speechSynthesis.speak(u);
+  };
+  raStopWatchdog();
+  readAloud.watchdog = setInterval(() => {
+    if (token !== readAloud.token) { raStopWatchdog(); return; }
+    if (!speechSynthesis.speaking && !speechSynthesis.pending &&
+        Date.now() - readAloud.speakStarted > 2000 && readAloud.finishCurrent) {
+      readAloud.finishCurrent();
+    }
+  }, 1000);
+  next();
+}
+
+// Keeps the screen on while reading (where the browser supports it), so
+// the phone doesn't lock and suspend the app mid-deck.
+function raHoldWakeLock(hold) {
+  if (hold) {
+    if (readAloud.wakeLock || !("wakeLock" in navigator)) return;
+    navigator.wakeLock.request("screen").then(lock => {
+      if (readAloud.state !== "playing") { lock.release().catch(() => {}); return; }
+      readAloud.wakeLock = lock;
+      lock.addEventListener("release", () => { if (readAloud.wakeLock === lock) readAloud.wakeLock = null; });
+    }).catch(() => { /* not allowed right now — fine */ });
+  } else if (readAloud.wakeLock) {
+    readAloud.wakeLock.release().catch(() => {});
+    readAloud.wakeLock = null;
+  }
+}
+
+// Stops any speech and pending wait without changing state.
+function raHalt() {
+  readAloud.token++;
+  if (readAloud.timer) { clearTimeout(readAloud.timer); readAloud.timer = null; }
+  raStopWatchdog();
+  readAloud.finishCurrent = null;
+  if (speechSupported && (speechSynthesis.speaking || speechSynthesis.pending)) speechSynthesis.cancel();
+}
+
+// Reads whichever side is on screen, waits, then moves on.
+function readAloudRunPhase() {
+  readAloud.token++;
+  if (readAloud.timer) { clearTimeout(readAloud.timer); readAloud.timer = null; }
+  const token = readAloud.token;
+
+  if (!readAloud.enabled || !raStudyActive() || raAtComplete()) { readAloudStop(); return; }
+  if (raAtStart()) {
+    readAloud.bothPhase = "front";
+    handleShow(); // shows the first card
+  }
+  const current = raCurrentCard();
+  if (!current) { readAloudStop(); return; }
+
+  const side = showBothMode ? readAloud.bothPhase : (raShowingBack() ? "back" : "front");
+  const text = side === "front" ? current.faces.front.text : current.faces.back.text;
+  // The question/answer waits follow the real question and answer, even
+  // when Invert Q/A shows the answer first.
+  const isQuestionSide = (side === "front") !== isDeckInverted(current.deck);
+
+  readAloud.state = "playing";
+  raHoldWakeLock(true);
+  readAloudSyncUI();
+
+  raSpeak(text, token, () => {
+    const delayMs = (isQuestionSide ? readAloud.qDelay : readAloud.aDelay) * 1000;
+    readAloud.timer = setTimeout(() => {
+      readAloud.timer = null;
+      if (token === readAloud.token) readAloudStep(side);
+    }, delayMs);
+  });
+}
+
+function readAloudStep(side) {
+  if (side === "front") {
+    if (showBothMode) readAloud.bothPhase = "back";
+    else handleShow(); // reveals the other side
+  } else {
+    readAloud.bothPhase = "front";
+    if (inMultiStudy) advanceMulti(); else advanceCard();
+  }
+  readAloudRunPhase();
+}
+
+function readAloudPause() {
+  if (readAloud.state !== "playing") return;
+  raHalt();
+  readAloud.state = "paused";
+  raHoldWakeLock(false);
+  readAloudSyncUI();
+}
+
+function readAloudResume() {
+  if (!readAloud.enabled) return;
+  readAloudRunPhase();
+}
+
+function readAloudStop() {
+  raHalt();
+  readAloud.state = "idle";
+  readAloud.bothPhase = "front";
+  raHoldWakeLock(false);
+  readAloudSyncUI();
+}
+
+// The bottom-bar button: start, pause, or resume.
+function readAloudButton() {
+  if (readAloud.state === "playing") readAloudPause();
+  else readAloudResume();
+}
+
+// Runs a navigation action (Back/Flip, Go to Card) so that, if reading was
+// playing, it restarts on whatever card/side the action leaves on screen.
+function readAloudAround(fn) {
+  const wasPlaying = readAloud.state === "playing";
+  if (wasPlaying) raHalt();
+  fn();
+  readAloud.bothPhase = "front";
+  if (wasPlaying) readAloudRunPhase();
+}
+
+// Shows/hides the Read Aloud button and the body classes that hide the
+// normal study buttons. Called on every change to the card or the Show
+// button (via the observer below), so it stays right whichever code path
+// changed the screen.
+function readAloudSyncUI() {
+  const active = readAloud.enabled && raStudyActive();
+  const complete = active && raAtComplete();
+  document.body.classList.toggle("read-aloud-mode", active);
+  document.body.classList.toggle("ra-complete", complete);
+  const show = active && !complete;
+  const display = show ? "block" : "none";
+  if (readAloudBtn.style.display !== display) readAloudBtn.style.display = display;
+  let label = "▶ Read Aloud";
+  if (readAloud.state === "playing") label = "❚❚ Pause";
+  else if (readAloud.state === "paused" && !raAtStart()) label = "▶ Resume";
+  if (readAloudBtn.textContent !== label) readAloudBtn.textContent = label;
+}
+
+new MutationObserver(readAloudSyncUI).observe(showBtn, { attributes: true, childList: true, characterData: true, subtree: true });
+new MutationObserver(readAloudSyncUI).observe(cardEl, { childList: true });
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") readAloudPause();
+  else if (readAloud.state === "playing") raHoldWakeLock(true);
+});
+
+updateReadAloudSettingsUI();
+readAloudSyncUI();
+
+// ---------------------------------------------------------------------
+// Automatic update check (v1.28). The app checks for a new version when
+// it launches, and again when it comes back to the foreground after at
+// least a minute away (on phones, "opening" a home-screen app is often
+// a resume rather than a fresh launch). Checks are at most every 10
+// minutes and are silent unless an update is found; then a small notice
+// shows while it installs and the app reloads onto the new version. The
+// reload waits while a popup is open, a text box has focus, or Read Aloud
+// is playing, so nothing being typed is lost; the study position is saved
+// first and comes back after the reload.
+// ---------------------------------------------------------------------
+const AUTO_UPDATE_MIN_GAP_MS = 10 * 60 * 1000;
+const AUTO_UPDATE_AWAY_MS = 60 * 1000;
+let lastAutoUpdateCheck = 0;
+let appHiddenSince = 0;
+
+function showUpdateToast(message) {
+  const toast = document.getElementById("updateToast");
+  if (!toast) return;
+  toast.textContent = message;
+  toast.classList.add("show");
+}
+
+function autoCheckForUpdate() {
+  if (!('serviceWorker' in navigator)) return;
+  if (navigator.onLine === false) return;
+  if (Date.now() - lastAutoUpdateCheck < AUTO_UPDATE_MIN_GAP_MS) return;
+  lastAutoUpdateCheck = Date.now();
+  navigator.serviceWorker.getRegistration().then(reg => {
+    if (reg) return reg.update();
+  }).catch(err => console.log("Automatic update check failed:", err));
+}
+
+function userIsBusy() {
+  if (document.querySelector(".modal-overlay.open")) return true;
+  if (readAloud.state === "playing") return true;
+  const el = document.activeElement;
+  return !!(el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT"));
+}
+
+function reloadWhenIdle() {
+  if (userIsBusy()) {
+    showUpdateToast("Update ready. The app will refresh when you're done here.");
+    setTimeout(reloadWhenIdle, 1500);
+    return;
+  }
+  try { saveSession(); } catch (e) { /* best effort */ }
+  window.location.reload();
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") {
+    appHiddenSince = Date.now();
+  } else if (appHiddenSince && Date.now() - appHiddenSince >= AUTO_UPDATE_AWAY_MS) {
+    appHiddenSince = 0;
+    autoCheckForUpdate();
+  }
+});
+
 // Register Service Worker for offline support
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('service-worker.js')
       .then(registration => {
         console.log('Service Worker registered successfully');
+        // A new version found (by the launch check below, a later
+        // automatic check, or the browser itself) shows a notice while it
+        // installs. Skipped on the very first install, when nothing is
+        // being replaced.
+        registration.addEventListener('updatefound', () => {
+          if (navigator.serviceWorker.controller) showUpdateToast("Updating to the latest version…");
+        });
+        autoCheckForUpdate(); // v1.28: check for an update on every launch
       })
       .catch(error => {
         console.log('Service Worker registration failed:', error);
@@ -6241,11 +6921,12 @@ if ('serviceWorker' in navigator) {
 
   // A new service worker taking control (whether from checkForUpdate() or a
   // background browser check) means fresh assets are cached and ready.
-  // Reload once so the user actually sees the new version.
+  // Reload once so the user actually sees the new version (v1.28: once
+  // they aren't in the middle of something — see reloadWhenIdle()).
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (reloadingForUpdate) return;
     reloadingForUpdate = true;
-    window.location.reload();
+    reloadWhenIdle();
   });
 }
 </script>

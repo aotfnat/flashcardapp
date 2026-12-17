@@ -1,4 +1,10 @@
 //service-worker.js Flashcard app
+//Version 1.28
+//SOC: Bumped CACHE version only (no logic changes here) so that
+//     index.html's changes (automatic update check on launch, full-screen
+//     picture viewer with zoom/pan, and Read Aloud mode) get picked up by
+//     clients on their next update check or fresh install.
+//
 //Version 1.27
 //SOC: Bumped CACHE version only (no logic changes here) so that
 //     index.html's changes (Best time on the deck start screen, the new
@@ -45,7 +51,7 @@
 //     pictures, text above pictures, pinch-zoom/pan) get picked up by
 //     clients on their next "Check for Update" or fresh install.
 
-const CACHE = "study-cards-v1.27";
+const CACHE = "study-cards-v1.28";
 
 const CORE_ASSETS = [
   "./",
