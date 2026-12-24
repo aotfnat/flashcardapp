@@ -1,5 +1,14 @@
 <!-- index.html Flashcard app-->
-<!-- Version 1.28, SOC: Auto update check, full-screen pictures, Read Aloud.
+<!-- Version 1.29, SOC: Select All in Select mode.
+     (1) While Select is ON in the Decks menu, a "Select All" button shows
+     right below it. It checks every deck, including decks inside collapsed
+     folders. Once every deck is checked it reads "Deselect All" and clears
+     the selection (Select stays ON). The Focused Study deck is left out,
+     because its cards are pointers to cards in the other decks and would
+     come up twice in Study Selected; it can still be checked by hand.
+     Helpers: selectableDecks(), allDecksSelected(), toggleSelectAll().
+     ----------------------------------------------------------------
+     Version 1.28, SOC: Auto update check, full-screen pictures, Read Aloud.
      (1) AUTOMATIC UPDATE CHECK: the app checks for a new version when it
      launches, and again when it returns to the foreground after at least
      a minute away (a home-screen app is often resumed, not relaunched);
@@ -1619,6 +1628,7 @@ body.dragging-active {
       <button onclick="toggleMode()" id="shuffleMenuBtn">Shuffle: <span id="shuffleModeStatus">–</span></button>
       <button onclick="toggleInvert()" id="invertMenuBtn">Invert Q/A: <span id="invertStatus">–</span></button>
       <button onclick="toggleMultiSelect()">Select: <span id="multiSelectStatus">OFF</span></button>
+      <button onclick="toggleSelectAll()" id="selectAllBtn" style="display:none;">Select All</button>
 
       <p class="deck-context-label" id="multiSelectCount">0 selected</p>
       <button onclick="studySelected()" id="studySelectedBtn" style="display:none; background:#1e8e3e; color:white;">Study Selected</button>
@@ -2300,7 +2310,7 @@ let lastDragOverEl = null;
 
 // Single source of truth for the version shown in the menu. Keep this in
 // step with the CACHE name in service-worker.js when releasing an update.
-const APP_VERSION = "1.28";
+const APP_VERSION = "1.29";
 let reloadingForUpdate = false; // guards against reloading more than once
 
 // Cache frequently-used DOM lookups once instead of re-querying on every call.
@@ -3574,7 +3584,29 @@ function toggleDeckSelection(name) {
   renderDecks();
 }
 
+// Decks "Select All" acts on: every deck, in or out of a folder, except
+// Focused Study, whose cards would otherwise come up twice (v1.29).
+function selectableDecks() {
+  return flattenDeckOrder().filter(n => data.decks[n] && !isFocusedDeck(n));
+}
+
+function allDecksSelected() {
+  const names = selectableDecks();
+  return names.length > 0 && names.every(n => selectedDecks.has(n));
+}
+
+function toggleSelectAll() {
+  if (!multiSelectMode) return;
+  if (allDecksSelected()) selectedDecks.clear();
+  else selectableDecks().forEach(n => selectedDecks.add(n));
+  renderDecks();
+}
+
 function updateMultiSelectUI() {
+  const selectAllBtn = document.getElementById("selectAllBtn");
+  selectAllBtn.style.display = multiSelectMode && selectableDecks().length > 0 ? "block" : "none";
+  selectAllBtn.textContent = allDecksSelected() ? "Deselect All" : "Select All";
+
   const countEl = document.getElementById("multiSelectCount");
   const studyBtn = document.getElementById("studySelectedBtn");
   const restartBtn = document.getElementById("restartDeckMenuBtn");
