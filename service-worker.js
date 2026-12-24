@@ -1,4 +1,10 @@
 //service-worker.js Flashcard app
+//Version 1.30
+//SOC: Bumped CACHE version only (no logic changes here) so that
+//     index.html's Pronunciations list and "Read as" card text for Read
+//     Aloud get picked up by clients on their next update check or fresh
+//     install.
+//
 //Version 1.29
 //SOC: Bumped CACHE version only (no logic changes here) so that
 //     index.html's new Select All button (Decks menu, Select mode) gets
@@ -56,7 +62,7 @@
 //     pictures, text above pictures, pinch-zoom/pan) get picked up by
 //     clients on their next "Check for Update" or fresh install.
 
-const CACHE = "study-cards-v1.29";
+const CACHE = "study-cards-v1.30";
 
 const CORE_ASSETS = [
   "./",
