@@ -1,5 +1,41 @@
 <!-- index.html Flashcard app-->
-<!-- Version 1.28, SOC: Auto update check, full-screen pictures, Read Aloud.
+<!-- Version 1.30, SOC: Pronunciation list and "Read as" text for Read Aloud.
+     (1) PRONUNCIATIONS: Settings > Read Aloud has a "Pronunciations"
+     button that opens a popup (#pronModal) where a term gets a spoken
+     version, such as "HTN" said as "hypertension". Only the speech
+     changes; the card still shows the original text. "Applies to" picks
+     All decks or one deck, and a deck's own entry wins over an All decks
+     entry for the same term. A play button beside each entry, and Listen
+     in the form, speak it straight away. Terms match whole words only
+     (also right after a number, as in "10mg", and with a plural or
+     possessive s, as in "MIs"). Abbreviations and terms of one or two
+     letters must match the card's capitals, so "IT" never changes "it";
+     other terms match in any case. Stored as data.pronunciations and
+     deck.pronunciations ([{term, say}]). Helpers: pronList(),
+     pronCaseSensitive(), applyPronunciations(), openPronModal().
+     (2) "READ AS" TEXT: the Add Card and Edit Card popups have a "Read
+     Aloud wording (optional)" section with a box and Listen button for
+     the question and the answer (card.qSay / card.aSay). When filled in,
+     Read Aloud speaks it instead of that side's text; when blank it reads
+     the card as before. The pronunciation list applies to both. Helpers:
+     raSpokenText(), previewCardSpeech().
+     (3) Export All / Restore include pronunciations and "Read as" text.
+     Restoring keeps entries that the backup doesn't have. A deck's CSV
+     gains "Question Read As" and "Answer Read As" columns only when one
+     of its cards uses them, and import reads those columns only when that
+     header row is there, so existing CSV files import as before. Helpers:
+     csvRowsToCards(), mergePronunciations().
+     ----------------------------------------------------------------
+     Version 1.29, SOC: Select All in Select mode.
+     (1) While Select is ON in the Decks menu, a "Select All" button shows
+     right below it. It checks every deck, including decks inside collapsed
+     folders. Once every deck is checked it reads "Deselect All" and clears
+     the selection (Select stays ON). The Focused Study deck is left out,
+     because its cards are pointers to cards in the other decks and would
+     come up twice in Study Selected; it can still be checked by hand.
+     Helpers: selectableDecks(), allDecksSelected(), toggleSelectAll().
+     ----------------------------------------------------------------
+     Version 1.28, SOC: Auto update check, full-screen pictures, Read Aloud.
      (1) AUTOMATIC UPDATE CHECK: the app checks for a new version when it
      launches, and again when it returns to the foreground after at least
      a minute away (a home-screen app is often resumed, not relaunched);
@@ -826,6 +862,77 @@ body.read-aloud-mode #drawBoxContainer {
   display: none !important;
 }
 
+/* Pronunciations popup and the "Read as" fields (v1.30). */
+.pron-box select,
+.pron-box input {
+  box-sizing: border-box;
+  border: 1px solid var(--answer-border);
+  font-size: 16px;               /* 16px+ stops iOS zooming on focus */
+}
+.pron-box .modal-buttons button {
+  min-width: 0;
+  padding: 12px 6px;
+}
+.pron-box .pron-hint {
+  margin: 6px 0 0;
+  font-size: 14px;
+}
+.pron-list {
+  margin: 12px 0;
+  max-height: 34vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  border-top: 1px solid var(--border-color);
+}
+.pron-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-color);
+}
+.pron-row .pron-entry {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  max-width: none;
+  min-height: 44px;
+  margin: 0;
+  padding: 6px 8px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 16px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.pron-row.editing .pron-entry { background: var(--deck-active-bg); }
+.pron-row .pron-say { color: var(--muted-text); }
+.pron-row .pron-play {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+}
+.modal-box .say-listen-btn {
+  width: auto;
+  max-width: none;
+  min-height: 44px;
+  margin: 6px 0 0;
+  padding: 8px 16px;
+  font-size: 15px;
+}
+.say-details { margin-top: 14px; }
+.say-details summary {
+  padding: 10px 0;
+  font-size: 15px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
 /* Settings rows with − value + controls (Read Aloud waits and speed). */
 .stepper-row {
   display: flex;
@@ -1619,6 +1726,7 @@ body.dragging-active {
       <button onclick="toggleMode()" id="shuffleMenuBtn">Shuffle: <span id="shuffleModeStatus">–</span></button>
       <button onclick="toggleInvert()" id="invertMenuBtn">Invert Q/A: <span id="invertStatus">–</span></button>
       <button onclick="toggleMultiSelect()">Select: <span id="multiSelectStatus">OFF</span></button>
+      <button onclick="toggleSelectAll()" id="selectAllBtn" style="display:none;">Select All</button>
 
       <p class="deck-context-label" id="multiSelectCount">0 selected</p>
       <button onclick="studySelected()" id="studySelectedBtn" style="display:none; background:#1e8e3e; color:white;">Study Selected</button>
@@ -1722,6 +1830,7 @@ body.dragging-active {
         <span class="stepper-value" id="raRateValue">1.0x</span>
         <button class="stepper-btn" onclick="adjustReadAloudSetting('rate', 1)" aria-label="Faster speech">+</button>
       </div>
+      <button style="margin-top:12px;" onclick="openPronModal()">Pronunciations: <span id="pronCount">0</span></button>
 
       <h4>App Info</h4>
       <p id="appVersionLabel" style="color:#aaa; font-size:14px; margin:8px 0;">Version</p>
@@ -1780,6 +1889,17 @@ body.dragging-active {
     <div class="edit-card-img-preview" id="addAImgPreview"></div>
     <input type="file" id="addAImg" accept="image/*" onchange="previewAddImage('a')">
 
+    <details class="say-details" id="addSayDetails">
+      <summary>Read Aloud wording (optional)</summary>
+      <p class="pron-hint">Read Aloud says this instead of the card's text. Leave blank to read the card as written.</p>
+      <label class="edit-card-label" for="addQSay">Read question as</label>
+      <textarea id="addQSay" placeholder="Same as the question" rows="2"></textarea>
+      <button type="button" class="say-listen-btn" onclick="previewCardSpeech('add', 'Q')">▶ Listen to question</button>
+      <label class="edit-card-label" for="addASay">Read answer as</label>
+      <textarea id="addASay" placeholder="Same as the answer" rows="2"></textarea>
+      <button type="button" class="say-listen-btn" onclick="previewCardSpeech('add', 'A')">▶ Listen to answer</button>
+    </details>
+
     <p class="add-card-status" id="addCardStatus" aria-live="polite"></p>
 
     <div class="editor-buttons">
@@ -1811,10 +1931,48 @@ body.dragging-active {
     <div class="edit-card-img-preview" id="editAImgPreview"></div>
     <input type="file" id="editAImg" accept="image/*" onchange="previewEditImage('a')">
 
+    <details class="say-details" id="editSayDetails">
+      <summary>Read Aloud wording (optional)</summary>
+      <p class="pron-hint">Read Aloud says this instead of the card's text. Leave blank to read the card as written.</p>
+      <label class="edit-card-label" for="editQSay">Read question as</label>
+      <textarea id="editQSay" placeholder="Same as the question" rows="2"></textarea>
+      <button type="button" class="say-listen-btn" onclick="previewCardSpeech('edit', 'Q')">▶ Listen to question</button>
+      <label class="edit-card-label" for="editASay">Read answer as</label>
+      <textarea id="editASay" placeholder="Same as the answer" rows="2"></textarea>
+      <button type="button" class="say-listen-btn" onclick="previewCardSpeech('edit', 'A')">▶ Listen to answer</button>
+    </details>
+
     <div class="editor-buttons">
       <button onclick="saveEdit()">Save</button>
       <button onclick="cancelEdit()">Cancel</button>
       <button onclick="deleteCard()">Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- Pronunciations — how Read Aloud should say particular terms (v1.30). -->
+<div class="modal-overlay" id="pronModal" role="dialog" aria-modal="true" aria-labelledby="pronTitle">
+  <div class="modal-box edit-card-box pron-box">
+    <h3 id="pronTitle">Pronunciations</h3>
+
+    <label class="edit-card-label" for="pronScope">Applies to</label>
+    <select id="pronScope" onchange="changePronScope()"></select>
+
+    <div class="pron-list" id="pronList"></div>
+
+    <label class="edit-card-label" for="pronTerm">When a card has</label>
+    <input type="text" id="pronTerm" placeholder="HTN" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
+    <label class="edit-card-label" for="pronSay">Say</label>
+    <input type="text" id="pronSay" placeholder="hypertension" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false"
+           onkeydown="if(event.key==='Enter'){savePronEntry();}">
+    <button type="button" class="say-listen-btn" onclick="previewSpeech(document.getElementById('pronSay').value)">▶ Listen</button>
+    <p class="pron-hint">Type abbreviations with the same capitals as on your cards. "IT" won't change the word "it".</p>
+    <p class="add-card-status" id="pronStatus" aria-live="polite"></p>
+
+    <div class="modal-buttons">
+      <button style="background:#1e8e3e; color:white;" id="pronSaveBtn" onclick="savePronEntry()">Add</button>
+      <button style="background:#c62828; color:white; display:none;" id="pronDeleteBtn" onclick="deletePronEntry()">Delete</button>
+      <button style="background:#555; color:white;" id="pronCloseBtn" onclick="closePronModal()">Close</button>
     </div>
   </div>
 </div>
@@ -2300,7 +2458,7 @@ let lastDragOverEl = null;
 
 // Single source of truth for the version shown in the menu. Keep this in
 // step with the CACHE name in service-worker.js when releasing an update.
-const APP_VERSION = "1.28";
+const APP_VERSION = "1.30";
 let reloadingForUpdate = false; // guards against reloading more than once
 
 // Cache frequently-used DOM lookups once instead of re-querying on every call.
@@ -3219,8 +3377,8 @@ function isDeckInverted(deckName) {
 // The two sides of a card in display order: "front" is shown first,
 // "back" is revealed. Swapped when the card's deck is inverted.
 function cardFaces(deckName, card) {
-  const q = { text: card.q, img: cardQuestionImg(card) };
-  const a = { text: card.a, img: cardAnswerImg(card) };
+  const q = { text: card.q, img: cardQuestionImg(card), say: card.qSay };
+  const a = { text: card.a, img: cardAnswerImg(card), say: card.aSay };
   return isDeckInverted(deckName)
     ? { front: a, back: q, backLabel: "Question" }
     : { front: q, back: a, backLabel: "Answer" };
@@ -3574,7 +3732,29 @@ function toggleDeckSelection(name) {
   renderDecks();
 }
 
+// Decks "Select All" acts on: every deck, in or out of a folder, except
+// Focused Study, whose cards would otherwise come up twice (v1.29).
+function selectableDecks() {
+  return flattenDeckOrder().filter(n => data.decks[n] && !isFocusedDeck(n));
+}
+
+function allDecksSelected() {
+  const names = selectableDecks();
+  return names.length > 0 && names.every(n => selectedDecks.has(n));
+}
+
+function toggleSelectAll() {
+  if (!multiSelectMode) return;
+  if (allDecksSelected()) selectedDecks.clear();
+  else selectableDecks().forEach(n => selectedDecks.add(n));
+  renderDecks();
+}
+
 function updateMultiSelectUI() {
+  const selectAllBtn = document.getElementById("selectAllBtn");
+  selectAllBtn.style.display = multiSelectMode && selectableDecks().length > 0 ? "block" : "none";
+  selectAllBtn.textContent = allDecksSelected() ? "Deselect All" : "Select All";
+
   const countEl = document.getElementById("multiSelectCount");
   const studyBtn = document.getElementById("studySelectedBtn");
   const restartBtn = document.getElementById("restartDeckMenuBtn");
@@ -4105,6 +4285,7 @@ function confirmDeleteDeck() {
   save();
   renderDecks();
   renderCardList();
+  updatePronCount();
 
   document.getElementById("deleteDeckConfirmModal").classList.remove("open");
   deckPendingDelete = null;
@@ -5152,6 +5333,23 @@ function parseCSV(text) {
   return rows;
 }
 
+// Turns parsed CSV rows into cards. The "Read as" columns that
+// exportCurrentDeck() writes are used only when its header row is there;
+// any other extra columns are ignored, as they always were (v1.30).
+function csvRowsToCards(rows) {
+  const head = (rows[0] || []).map(v => v.toLowerCase());
+  const hasSay = head[2] === "question read as" && head[3] === "answer read as";
+  const cards = [];
+  (hasSay ? rows.slice(1) : rows).forEach(r => {
+    if (r.length >= 2 && (r[0].trim() || r[1].trim())) {
+      const card = { id: genCardId(), q: r[0], a: r[1], img: null };
+      if (hasSay) setCardSay(card, r[2], r[3]);
+      cards.push(card);
+    }
+  });
+  return cards;
+}
+
 function importCSV() {
   const files = document.getElementById("csvFile").files;
   if (!files || files.length === 0) {
@@ -5202,11 +5400,7 @@ function importCSV() {
       try {
         const rows = parseCSV(e.target.result);
 
-        rows.forEach(r => {
-          if (r.length >= 2 && (r[0].trim() || r[1].trim())) {
-            deck.cards.push({ id: genCardId(), q: r[0], a: r[1], img: null });
-          }
-        });
+        csvRowsToCards(rows).forEach(card => deck.cards.push(card));
 
         importedCount++;
       } catch (err) {
@@ -5255,12 +5449,15 @@ function exportCurrentDeck() {
     return;
   }
 
-  let csvContent = "Question,Answer\n";
+  // The "Read as" columns are only added when a card uses them (v1.30).
+  const hasSay = cardsToExport.some(card => card.qSay || card.aSay);
+  const csvField = text => `"${String(text || "").replace(/"/g, '""')}"`;
+  let csvContent = hasSay ? "Question,Answer,Question Read As,Answer Read As\n" : "Question,Answer\n";
 
   cardsToExport.forEach(card => {
-    const question = `"${card.q.replace(/"/g, '""')}"`;
-    const answer   = `"${card.a.replace(/"/g, '""')}"`;
-    csvContent += `${question},${answer}\n`;
+    const fields = [card.q, card.a];
+    if (hasSay) fields.push(card.qSay, card.aSay);
+    csvContent += fields.map(csvField).join(",") + "\n";
   });
 
   const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
@@ -5290,7 +5487,8 @@ function exportAllDecks() {
     decks: data.decks,
     folders: data.folders,
     folderOrder: data.folderOrder,
-    rootOrder: data.rootOrder
+    rootOrder: data.rootOrder,
+    pronunciations: pronList("")
   };
 
   const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
@@ -5357,6 +5555,10 @@ function restoreFromBackup() {
                 if (incoming.stats && typeof incoming.stats === "object") {
                   restoredDeck.stats = incoming.stats;
                 }
+                // Pronunciations (v1.30): keep any this deck already has
+                // that the backup doesn't.
+                const pron = mergePronunciations(pronList(deckName), incoming.pronunciations);
+                if (pron.length && !isFocusedIncoming) restoredDeck.pronunciations = pron;
                 data.decks[deckName] = restoredDeck;
                 restoredCount++;
               } else {
@@ -5364,6 +5566,8 @@ function restoreFromBackup() {
                 console.warn(`Skipped deck "${deckName}" in ${file.name}: missing/invalid cards array`);
               }
             });
+
+            data.pronunciations = mergePronunciations(pronList(""), backupData.pronunciations);
 
             // Folder structure is optional (older backups won't have it).
             // Anything not fully accounted for here is fixed up afterward
@@ -5400,11 +5604,7 @@ function restoreFromBackup() {
           }
 
           const rows = parseCSV(e.target.result);
-          rows.forEach(r => {
-            if (r.length >= 2 && (r[0].trim() || r[1].trim())) {
-              data.decks[deckName].cards.push({ id: genCardId(), q: r[0], a: r[1], img: null });
-            }
-          });
+          csvRowsToCards(rows).forEach(card => data.decks[deckName].cards.push(card));
           restoredCount++;
         }
       } catch (err) {
@@ -5428,6 +5628,7 @@ function restoreFromBackup() {
   function finish() {
     save(); // one save once every file has been handled, not one per file
     renderDecks();
+    updatePronCount();
 
     let msg = `Restore complete!\n\n${restoredCount} deck${restoredCount === 1 ? '' : 's'} restored.`;
     if (skipped > 0) msg += `\n${skipped} item(s) skipped due to errors or invalid format.`;
@@ -5477,6 +5678,7 @@ function openAddCardModal() {
   }
   clearAddCardFields();
   setAddCardStatus("");
+  document.getElementById("addSayDetails").open = false;
   document.getElementById("addCardModalDeck").textContent = currentDeck;
   const modal = document.getElementById("addCardModal");
   modal.classList.add("open");
@@ -5484,6 +5686,7 @@ function openAddCardModal() {
 }
 
 function closeAddCardModal() {
+  raHalt(); // stops a Listen preview
   document.getElementById("addCardModal").classList.remove("open");
   clearAddCardFields();
   setAddCardStatus("");
@@ -5526,6 +5729,7 @@ function addCard(keepOpen) {
 
   const deckName = currentDeck;
   const card = { id: genCardId(), q, a, img: null, aImg: null };
+  setCardSay(card, document.getElementById("addQSay").value, document.getElementById("addASay").value);
   const deck = data.decks[deckName];
 
   const finish = () => {
@@ -5595,6 +5799,9 @@ function openEditCardModal(index) {
   document.getElementById("editCardModalDeck").textContent = currentDeck;
   document.getElementById("editQ").value = card.q;
   document.getElementById("editA").value = card.a;
+  document.getElementById("editQSay").value = card.qSay || "";
+  document.getElementById("editASay").value = card.aSay || "";
+  document.getElementById("editSayDetails").open = !!(card.qSay || card.aSay);
   document.getElementById("editImg").value = "";   // only used to replace
   document.getElementById("editAImg").value = "";
   renderEditImagePreview("q", cardQuestionImg(card));
@@ -5606,10 +5813,13 @@ function openEditCardModal(index) {
 }
 
 function closeEditCardModal() {
+  raHalt(); // stops a Listen preview
   document.getElementById("editCardModal").classList.remove("open");
   editingIndex = null;
   document.getElementById("editQ").value = "";
   document.getElementById("editA").value = "";
+  document.getElementById("editQSay").value = "";
+  document.getElementById("editASay").value = "";
   document.getElementById("editImg").value = "";   // resets file inputs so a
   document.getElementById("editAImg").value = "";  // picked file can't carry over
   renderEditImagePreview("q", null);
@@ -5636,6 +5846,8 @@ document.addEventListener("keydown", (e) => {
     closeEditCardModal();
   } else if (document.getElementById("addCardModal").classList.contains("open")) {
     closeAddCardModal();
+  } else if (document.getElementById("pronModal").classList.contains("open")) {
+    closePronModal();
   }
 });
 
@@ -5646,6 +5858,8 @@ function saveEdit() {
   const deck = data.decks[currentDeck];
   const newQ = document.getElementById("editQ").value.trim();
   const newA = document.getElementById("editA").value.trim();
+  const newQSay = document.getElementById("editQSay").value;
+  const newASay = document.getElementById("editASay").value;
   const imgFile = document.getElementById("editImg").files[0];
   const aImgFile = document.getElementById("editAImg").files[0];
 
@@ -5673,6 +5887,7 @@ function saveEdit() {
     if (card.aImg === undefined) card.aImg = card.img || null;
     card.q = newQ;
     card.a = newA;
+    setCardSay(card, newQSay, newASay);
     if (qSrc) card.img = qSrc;
     if (aSrc) card.aImg = aSrc;
     finishSave();
@@ -5718,6 +5933,8 @@ function cancelEdit() {
 function clearAddCardFields() {
   document.getElementById("addQ").value = "";
   document.getElementById("addA").value = "";
+  document.getElementById("addQSay").value = "";
+  document.getElementById("addASay").value = "";
   document.getElementById("addImg").value = "";   // clears the file inputs so a
   document.getElementById("addAImg").value = "";  // picked file can't carry over
   renderImagePreview("addImgPreview", null);
@@ -6622,7 +6839,8 @@ function raAtComplete() {
 function raShowingBack() {
   return inMultiStudy ? multiShowingAnswer : showingAnswer;
 }
-// The card on screen as { faces, deck }, or null if there isn't one.
+// The card on screen as { faces, deck, sourceDeck }, or null if there
+// isn't one. sourceDeck differs from deck only in Focused Study.
 function raCurrentCard() {
   let deckName, resolved;
   if (inMultiStudy) {
@@ -6636,7 +6854,7 @@ function raCurrentCard() {
     resolved = resolveCardRef(currentDeck, sessionQueue[sessionIndex]);
   }
   if (!resolved) return null;
-  return { faces: cardFaces(deckName, resolved.card), deck: deckName };
+  return { faces: cardFaces(deckName, resolved.card), deck: deckName, sourceDeck: resolved.sourceDeck };
 }
 
 // --- Speech ---
@@ -6745,7 +6963,7 @@ function readAloudRunPhase() {
   if (!current) { readAloudStop(); return; }
 
   const side = showBothMode ? readAloud.bothPhase : (raShowingBack() ? "back" : "front");
-  const text = side === "front" ? current.faces.front.text : current.faces.back.text;
+  const text = raSpokenText(side === "front" ? current.faces.front : current.faces.back, current.sourceDeck);
   // The question/answer waits follow the real question and answer, even
   // when Invert Q/A shows the answer first.
   const isQuestionSide = (side === "front") !== isDeckInverted(current.deck);
@@ -6784,6 +7002,7 @@ function readAloudPause() {
 
 function readAloudResume() {
   if (!readAloud.enabled) return;
+  raHalt(); // stops a Listen preview that is still talking
   readAloudRunPhase();
 }
 
@@ -6839,6 +7058,280 @@ document.addEventListener("visibilitychange", () => {
 
 updateReadAloudSettingsUI();
 readAloudSyncUI();
+
+// ---------------------------------------------------------------------
+// Pronunciations and "Read as" text (v1.30). Both change only what Read
+// Aloud says, never what the card shows.
+//   card.qSay / card.aSay   spoken instead of that side's text
+//   data.pronunciations     [{term, say}] used in every deck
+//   deck.pronunciations     [{term, say}] used in that deck, ahead of the
+//                           All decks entry for the same term
+// Respelling is used because phone voices don't reliably accept phonetic
+// markup through the Web Speech API.
+// ---------------------------------------------------------------------
+let pronEditingTerm = null; // term being edited in the popup, or null when adding
+let pronStatusTimer = null;
+
+// Stores a card's "Read as" text, leaving the keys out when blank.
+function setCardSay(card, qSay, aSay) {
+  const q = String(qSay || "").trim(), a = String(aSay || "").trim();
+  if (q) card.qSay = q; else delete card.qSay;
+  if (a) card.aSay = a; else delete card.aSay;
+}
+
+// Valid entries for one deck, or for All decks when scope is "".
+function pronList(scope) {
+  const owner = scope ? data.decks[scope] : data;
+  return cleanPronunciations(owner && owner.pronunciations);
+}
+function cleanPronunciations(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter(p => p && typeof p.term === "string" && typeof p.say === "string" && p.term.trim() && p.say.trim());
+}
+function setPronList(scope, list) {
+  const owner = scope ? data.decks[scope] : data;
+  if (!owner) return;
+  if (list.length) owner.pronunciations = list;
+  else delete owner.pronunciations;
+}
+// Existing entries plus incoming ones; incoming wins for the same term.
+function mergePronunciations(existing, incoming) {
+  const byTerm = new Map();
+  existing.concat(cleanPronunciations(incoming)).forEach(p => byTerm.set(p.term, { term: p.term, say: p.say }));
+  return [...byTerm.values()];
+}
+
+// Abbreviations (a capital after the first character) and one- or
+// two-letter terms must match the card's capitals exactly, so "IT"
+// doesn't change "it" and "Mg" stays different from "mg".
+function pronCaseSensitive(term) {
+  return term.length <= 2 || /\p{Lu}/u.test(term.slice(1));
+}
+
+// Replaces every listed term in text with its spoken version. At each
+// position the longest term wins, then exact capitals, then the deck's
+// own entry. Replacements are never themselves searched again.
+function applyPronunciations(text, deckName) {
+  const tidy = v => String(v || "").normalize("NFC").replace(/\s+/g, " ").trim();
+  const src = tidy(text);
+  const entries = [];
+  const collect = (list, own) => list.forEach(p => {
+    const term = tidy(p.term);
+    if (term) entries.push({ term, lower: term.toLowerCase(), say: tidy(p.say), own, exactOnly: pronCaseSensitive(term) });
+  });
+  if (deckName) collect(pronList(deckName), true);
+  collect(pronList(""), false);
+  if (!entries.length) return src;
+
+  const isLetter = c => !!c && /[\p{L}\p{M}]/u.test(c);
+  const isDigit = c => !!c && /\p{N}/u.test(c);
+  const isWord = c => isLetter(c) || isDigit(c);
+
+  // Whether a term starting with first may begin at position i.
+  const startsClean = (i, first) => {
+    if (!isWord(first) || i === 0 || !isWord(src[i - 1])) return true;
+    if (!isLetter(first) || !isDigit(src[i - 1])) return false;
+    // Units after a number ("10mg") count, but not the O in "H2O".
+    let j = i - 1;
+    while (j >= 0 && isDigit(src[j])) j--;
+    return !isLetter(src[j]);
+  };
+  // Returns the plural/possessive ending after the term ("" for none), or
+  // null when the term is only part of a longer word.
+  const endingAt = (end, term) => {
+    if (!isWord(term[term.length - 1]) || !isWord(src[end])) {
+      const possessive = /^['’]s/.exec(src.slice(end, end + 2));
+      return possessive && isLetter(term[term.length - 1]) && !isWord(src[end + 2]) ? possessive[0] : "";
+    }
+    const plural = term.length > 1 && /\p{Lu}$/u.test(term) && src[end] === "s" && !isWord(src[end + 1]);
+    return plural ? "s" : null;
+  };
+
+  let out = "", i = 0;
+  while (i < src.length) {
+    let best = null;
+    entries.forEach(e => {
+      const piece = src.substr(i, e.term.length);
+      const exact = piece === e.term;
+      if (!exact && (e.exactOnly || piece.toLowerCase() !== e.lower)) return;
+      if (!startsClean(i, e.term[0])) return;
+      const ending = endingAt(i + e.term.length, e.term);
+      if (ending === null) return;
+      const score = e.term.length * 4 + (exact ? 2 : 0) + (e.own ? 1 : 0);
+      if (!best || score > best.score) best = { e, ending, score };
+    });
+    if (!best) { out += src[i++]; continue; }
+    const { e, ending } = best;
+    if (isWord(out[out.length - 1]) && isWord(e.say[0])) out += " ";
+    out += e.say;
+    if (ending && !/s$/i.test(e.say)) out += ending;
+    i += e.term.length + ending.length;
+    if (isWord(src[i]) && isWord(out[out.length - 1])) out += " ";
+  }
+  return out;
+}
+
+// What Read Aloud says for one side of a card ({ text, say }).
+function raSpokenText(face, deckName) {
+  return applyPronunciations(face.say || face.text, deckName);
+}
+
+// Speaks text once, for the Listen and play buttons.
+function previewSpeech(text) {
+  if (!speechSupported) {
+    alert("This browser can't read text aloud.");
+    return;
+  }
+  raHalt();
+  raSpeak(text, readAloud.token, () => {});
+}
+
+// Listen buttons in the Add Card / Edit Card popups: exactly what Read
+// Aloud would say. prefix is "add" or "edit"; side is "Q" or "A".
+function previewCardSpeech(prefix, side) {
+  previewSpeech(raSpokenText({
+    text: document.getElementById(prefix + side).value,
+    say: document.getElementById(prefix + side + "Say").value.trim()
+  }, currentDeck));
+}
+
+// --- Pronunciations popup ---
+function updatePronCount() {
+  const el = document.getElementById("pronCount");
+  if (!el) return;
+  el.textContent = Object.keys(data.decks).reduce((n, name) => n + pronList(name).length, pronList("").length);
+}
+
+function pronScope() {
+  return document.getElementById("pronScope").value;
+}
+
+function setPronStatus(text) {
+  const el = document.getElementById("pronStatus");
+  el.textContent = text;
+  clearTimeout(pronStatusTimer);
+  if (text) pronStatusTimer = setTimeout(() => { el.textContent = ""; }, 2500);
+}
+
+function renderPronScopes(selected) {
+  const select = document.getElementById("pronScope");
+  select.innerHTML = "";
+  [""].concat(flattenDeckOrder().filter(name => !isFocusedDeck(name))).forEach(scope => {
+    const opt = document.createElement("option");
+    const count = pronList(scope).length;
+    opt.value = scope;
+    opt.textContent = (scope || "All decks") + (count ? " (" + count + ")" : "");
+    select.appendChild(opt);
+  });
+  select.value = selected;
+}
+
+function renderPronList() {
+  const box = document.getElementById("pronList");
+  const list = pronList(pronScope()).sort((a, b) => a.term.localeCompare(b.term));
+  box.innerHTML = "";
+  if (!list.length) {
+    const empty = document.createElement("p");
+    empty.className = "pron-hint";
+    empty.style.margin = "12px 0";
+    empty.textContent = pronScope()
+      ? "None for this deck yet. All decks entries are used here too."
+      : "None yet. Add a term below.";
+    box.appendChild(empty);
+  }
+  list.forEach(p => {
+    const row = document.createElement("div");
+    row.className = "pron-row" + (p.term === pronEditingTerm ? " editing" : "");
+    const entry = document.createElement("button");
+    entry.type = "button";
+    entry.className = "pron-entry";
+    entry.setAttribute("aria-label", "Edit " + p.term + ", said as " + p.say);
+    const term = document.createElement("strong");
+    term.textContent = p.term;
+    const say = document.createElement("span");
+    say.className = "pron-say";
+    say.textContent = " → " + p.say;
+    entry.append(term, say);
+    entry.onclick = () => { setPronStatus(""); editPronEntry(p); };
+    const play = document.createElement("button");
+    play.type = "button";
+    play.className = "pron-play";
+    play.textContent = "▶";
+    play.setAttribute("aria-label", "Listen to " + p.term);
+    play.onclick = () => previewSpeech(p.say);
+    row.append(entry, play);
+    box.appendChild(row);
+  });
+}
+
+// Loads an entry into the form, or empties the form when p is null.
+function editPronEntry(p) {
+  pronEditingTerm = p ? p.term : null;
+  document.getElementById("pronTerm").value = p ? p.term : "";
+  document.getElementById("pronSay").value = p ? p.say : "";
+  document.getElementById("pronSaveBtn").textContent = p ? "Update" : "Add";
+  document.getElementById("pronDeleteBtn").style.display = p ? "" : "none";
+  document.getElementById("pronCloseBtn").textContent = p ? "Cancel" : "Close";
+  renderPronList();
+}
+
+function openPronModal() {
+  renderPronScopes("");
+  editPronEntry(null);
+  setPronStatus("");
+  const modal = document.getElementById("pronModal");
+  modal.classList.add("open");
+  modal.querySelector(".modal-box").scrollTop = 0;
+}
+
+// Cancels an edit first; otherwise closes the popup.
+function closePronModal() {
+  raHalt(); // stops a Listen preview
+  if (pronEditingTerm !== null) { editPronEntry(null); return; }
+  const typed = document.getElementById("pronTerm").value.trim() || document.getElementById("pronSay").value.trim();
+  if (typed && !confirm("Close without adding this pronunciation?")) return;
+  document.getElementById("pronModal").classList.remove("open");
+}
+
+// A half-typed new entry stays in the form when the deck is changed.
+function changePronScope() {
+  if (pronEditingTerm !== null) editPronEntry(null);
+  else renderPronList();
+}
+
+function savePronEntry() {
+  const tidy = id => document.getElementById(id).value.replace(/\s+/g, " ").trim();
+  const term = tidy("pronTerm"), say = tidy("pronSay");
+  if (!term || !say) {
+    alert("Enter both the term and how to say it.");
+    return;
+  }
+  const scope = pronScope();
+  const before = pronList(scope);
+  const existed = before.some(p => p.term === term);
+  setPronList(scope, before.filter(p => p.term !== term && p.term !== pronEditingTerm).concat({ term, say }));
+  if (!save()) { setPronList(scope, before); return; }
+  finishPronChange(scope, (existed || pronEditingTerm !== null ? "Updated " : "Added ") + term + ".");
+}
+
+function deletePronEntry() {
+  if (pronEditingTerm === null) return;
+  const scope = pronScope(), term = pronEditingTerm;
+  if (!confirm('Delete the pronunciation for "' + term + '"?')) return;
+  const before = pronList(scope);
+  setPronList(scope, before.filter(p => p.term !== term));
+  if (!save()) { setPronList(scope, before); return; }
+  finishPronChange(scope, "Deleted " + term + ".");
+}
+
+function finishPronChange(scope, message) {
+  renderPronScopes(scope); // refreshes the counts
+  editPronEntry(null);
+  updatePronCount();
+  setPronStatus(message);
+}
+
+updatePronCount();
 
 // ---------------------------------------------------------------------
 // Automatic update check (v1.28). The app checks for a new version when
